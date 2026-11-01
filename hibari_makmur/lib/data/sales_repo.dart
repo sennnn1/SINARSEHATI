@@ -49,6 +49,54 @@ class SalesRepo {
     return rows.map(_pesanan).toList();
   }
 
+  /// Check-in kunjungan. Waktu diambil dari server (bukan dari perangkat) supaya
+  /// tidak bisa dimanipulasi; mengembalikan nomor kunjungan.
+  Future<String> checkIn({
+    required String outlet,
+    String daerah = '',
+    double? lat,
+    double? lng,
+    String catatan = '',
+  }) async {
+    final kode = await _db.rpc('check_in_kunjungan', params: {
+      'p_outlet': outlet,
+      'p_daerah': daerah,
+      'p_lat': lat,
+      'p_lng': lng,
+      'p_catatan': catatan,
+    });
+    return kode as String;
+  }
+
+  Future<void> checkOut(String kode, {double? lat, double? lng, String catatan = ''}) => _db.rpc(
+      'check_out_kunjungan',
+      params: {'p_kode': kode, 'p_lat': lat, 'p_lng': lng, 'p_catatan': catatan});
+
+  Future<void> tambahAktivitas(String kode, String keterangan) =>
+      _db.rpc('tambah_aktivitas_kunjungan', params: {'p_kode': kode, 'p_keterangan': keterangan});
+
+  /// Menyimpan pesanan baru; mengembalikan nomor pesanan dari database.
+  Future<String> simpanPesanan(PesananSales p) async {
+    final kode = await _db.rpc('simpan_pesanan_sales', params: {
+      'p_outlet': p.outlet,
+      'p_daerah': p.daerah,
+      'p_catatan': p.catatan,
+      'p_kode_kunjungan': p.kodeKunjungan,
+      'p_diskon': p.diskon,
+      'p_items': [
+        for (final i in p.items)
+          {
+            'kode_barang': i.kodeBarang,
+            'satuan': i.satuan,
+            'qty': i.qty,
+            'harga': i.harga,
+            'diskon': i.diskon,
+          },
+      ],
+    });
+    return kode as String;
+  }
+
   /// Mengambil pesanan untuk diproses: hanya berhasil kalau statusnya masih
   /// "Baru", jadi dua admin tidak bisa memproses pesanan yang sama.
   Future<bool> klaimPesanan(String kode, String oleh) async {

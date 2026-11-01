@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
+import 'transaksi_page.dart' show TransaksiFormDialog;
 
 /// Daftar Pesanan Salesman: pesanan yang diambil sales di lapangan dan
 /// diteruskan ke admin. Admin memproses pesanan menjadi penjualan (stok
@@ -27,10 +28,14 @@ class _PesananSalesPageState extends State<PesananSalesPage> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final daftarSales = {for (final p in s.pesananSales) p.sales}.toList()..sort();
+    final user = AuthScope.of(context).user;
+    // Sales hanya melihat pesanannya sendiri dan tidak memproses pesanan.
+    final lihatSemua = user?.role != 'Sales';
+    final sumber = lihatSemua ? s.pesananSales : s.pesananSales.where((p) => p.sales == user?.nama).toList();
+    final daftarSales = {for (final p in sumber) p.sales}.toList()..sort();
     if (sales != semuaSales && !daftarSales.contains(sales)) sales = semuaSales;
     final q = cari.toLowerCase();
-    final data = s.pesananSales
+    final data = sumber
         .where((p) =>
             (status == 'Semua' || p.status == status) &&
             (sales == semuaSales || p.sales == sales) &&
@@ -46,19 +51,26 @@ class _PesananSalesPageState extends State<PesananSalesPage> {
       });
 
     final now = DateTime.now();
-    final baru = s.pesananSales.where((p) => p.baru).toList();
-    final diprosesBulanIni = s.pesananSales
+    final baru = sumber.where((p) => p.baru).toList();
+    final diprosesBulanIni = sumber
         .where((p) => p.status == 'Diproses' && p.tanggal.year == now.year && p.tanggal.month == now.month)
         .length;
-    final dibatalkan = s.pesananSales.where((p) => p.status == 'Dibatalkan').length;
+    final dibatalkan = sumber.where((p) => p.status == 'Dibatalkan').length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         PageHeader(
           title: 'Pesanan Sales',
-          subtitle: 'Proses pesanan dari sales menjadi penjualan',
+          subtitle: lihatSemua
+              ? 'Proses pesanan dari sales menjadi penjualan'
+              : 'Ambil pesanan outlet; admin akan memprosesnya menjadi penjualan',
           actions: [
+            FilledButton.icon(
+              onPressed: () => bukaPesananBaru(context),
+              icon: const Icon(Icons.add),
+              label: const Text('Pesanan Baru'),
+            ),
             UnduhExcelButton(
               onPressed: () => unduhExcel(
                 context,
@@ -105,7 +117,7 @@ class _PesananSalesPageState extends State<PesananSalesPage> {
           ),
         ResponsiveGrid(children: [
           StatTile(
-            label: 'Menunggu Diproses',
+            label: lihatSemua ? 'Menunggu Diproses' : 'Menunggu Admin',
             value: '${baru.length} pesanan',
             note: baru.isEmpty ? 'Semua sudah diproses' : rupiah(baru.fold<double>(0, (a, p) => a + p.total)),
             icon: Icons.pending_actions_outlined,
@@ -142,18 +154,19 @@ class _PesananSalesPageState extends State<PesananSalesPage> {
                   items: const ['Semua', ...PesananSales.statusList],
                   onChanged: (v) => setState(() => status = v),
                 ),
-                FilterDropdown(
-                  width: 190,
-                  value: sales,
-                  items: [semuaSales, ...daftarSales],
-                  onChanged: (v) => setState(() => sales = v),
-                ),
+                if (lihatSemua)
+                  FilterDropdown(
+                    width: 190,
+                    value: sales,
+                    items: [semuaSales, ...daftarSales],
+                    onChanged: (v) => setState(() => sales = v),
+                  ),
               ]),
               const SizedBox(height: 12),
               SimpleTable.builder(
                 perPage: 15,
-                emptyText: s.pesananSales.isEmpty
-                    ? 'Belum ada pesanan. Pesanan masuk dari aplikasi Android sales.'
+                emptyText: sumber.isEmpty
+                    ? 'Belum ada pesanan. Tekan Pesanan Baru untuk mengambil pesanan outlet.'
                     : 'Tidak ada pesanan yang cocok',
                 columns: [
                   kol('No'),
@@ -184,7 +197,7 @@ class _PesananSalesPageState extends State<PesananSalesPage> {
                         tooltip: 'Detail Pesanan',
                         onPressed: () => bukaDetailPesanan(context, p),
                       ),
-                      if (p.baru) ...[
+                      if (p.baru && lihatSemua) ...[
                         AksiButton(
                           icon: Icons.check_circle_outline,
                           tooltip: 'Proses jadi Penjualan',
@@ -208,6 +221,22 @@ class _PesananSalesPageState extends State<PesananSalesPage> {
       ],
     );
   }
+}
+
+/// Form pesanan baru. Kalau sales sedang berkunjung, outlet dan nomor kunjungannya
+/// terisi otomatis sehingga pesanan tercatat atas kunjungan itu.
+Future<void> bukaPesananBaru(BuildContext context) async {
+  final s = AppScope.read(context);
+  final user = AuthScope.read(context).user;
+  final aktif = user == null ? null : s.kunjunganAktif(user.nama);
+  final p = await showDialog<PesananSales>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) =>
+        TransaksiFormDialog(penjualan: true, pesanan: true, outletAwal: aktif?.outlet, kodeKunjungan: aktif?.kode),
+  );
+  if (p == null || !context.mounted) return;
+  toast(context, 'Pesanan ${p.kode} tersimpan (${rupiah(p.total)}) dan diteruskan ke admin.');
 }
 
 /// Membuka detail pesanan; tombol Proses / Batalkan di dalamnya dijalankan di sini
@@ -352,6 +381,7 @@ class DetailPesananDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.read(context);
+    final bolehProses = p.baru && AuthScope.read(context).user?.role != 'Sales';
     Widget info(String label, Widget nilai) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -433,7 +463,7 @@ class DetailPesananDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
-        if (p.baru) ...[
+        if (bolehProses) ...[
           TextButton(
             style: TextButton.styleFrom(foregroundColor: AppColors.red),
             onPressed: () => Navigator.pop(context, 'batal'),

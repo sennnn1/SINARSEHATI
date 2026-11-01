@@ -252,10 +252,25 @@ class _BarisItem {
   }
 }
 
+/// Form penjualan/pembelian. Dengan [pesanan] true, form yang sama dipakai sales
+/// untuk mengambil pesanan outlet (disimpan sebagai pesanan Baru, stok belum
+/// berubah sampai admin memprosesnya).
 class TransaksiFormDialog extends StatefulWidget {
-  const TransaksiFormDialog({super.key, required this.penjualan});
+  const TransaksiFormDialog({
+    super.key,
+    required this.penjualan,
+    this.pesanan = false,
+    this.outletAwal,
+    this.kodeKunjungan,
+  });
 
   final bool penjualan;
+  final bool pesanan;
+
+  /// Outlet yang sudah terisi (mis. tempat sales sedang berkunjung) dan nomor
+  /// kunjungannya, supaya pesanan tercatat atas kunjungan itu.
+  final String? outletAwal;
+  final String? kodeKunjungan;
 
   @override
   State<TransaksiFormDialog> createState() => _TransaksiFormDialogState();
@@ -276,6 +291,19 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
   bool menyimpan = false;
 
   bool get pj => widget.penjualan;
+  bool get pesanan => widget.pesanan;
+  bool _awalDiisi = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final outlet = widget.outletAwal;
+    if (!_awalDiisi && outlet != null) {
+      _awalDiisi = true;
+      pihak = outlet;
+      daerah.text = AppScope.read(context).cariKontak(!pj, outlet)?.daerah ?? '';
+    }
+  }
 
   @override
   void dispose() {
@@ -306,13 +334,13 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     return FormDialog(
       // Dengan database, nomor final dibuat saat disimpan (bisa beda kalau ada
       // kasir lain yang menyimpan lebih dulu).
-      title: '${pj ? 'Penjualan' : 'Pembelian'} Baru — $kode',
+      title: pesanan ? 'Pesanan Baru — ${s.kodePesananBaru}' : '${pj ? 'Penjualan' : 'Pembelian'} Baru — $kode',
       maxWidth: 860,
       error: error,
       menyimpan: menyimpan,
       // Transaksi disimpan dulu, lalu dialog cetak faktur langsung terbuka.
-      labelSimpan: 'Simpan & Cetak',
-      ikonSimpan: Icons.print_outlined,
+      labelSimpan: pesanan ? 'Simpan Pesanan' : 'Simpan & Cetak',
+      ikonSimpan: pesanan ? Icons.save_outlined : Icons.print_outlined,
       onSave: () => _simpan(s, kode),
       footer: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -329,15 +357,18 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(spacing: 12, runSpacing: 12, children: [
-            SizedBox(
-              width: lebar(200),
-              child: DateField(
-                  label: 'Tanggal', value: tanggal, onChanged: (d) => setState(() => tanggal = d)),
-            ),
+            // Pesanan sales memakai waktu saat disimpan, jadi tanggal tidak diisi.
+            if (!pesanan)
+              SizedBox(
+                width: lebar(200),
+                child: DateField(
+                    label: 'Tanggal', value: tanggal, onChanged: (d) => setState(() => tanggal = d)),
+              ),
             SizedBox(
               width: lebar(280),
               // Bisa diketik untuk mencari; daftar muncul saat kolom diklik.
               child: Autocomplete<String>(
+                initialValue: TextEditingValue(text: widget.outletAwal ?? ''),
                 optionsBuilder: (v) {
                   final q = v.text.trim().toLowerCase();
                   return daftarPihak.where((p) => p.toLowerCase().contains(q)).take(30);
@@ -354,8 +385,8 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                     if (cocok != pihak) _pilihPihak(s, cocok);
                   },
                   decoration: InputDecoration(
-                    labelText: pj ? 'Pelanggan' : 'Supplier',
-                    hintText: 'Ketik nama ${pj ? 'pelanggan' : 'supplier'}',
+                    labelText: pesanan ? 'Outlet / Pelanggan' : (pj ? 'Pelanggan' : 'Supplier'),
+                    hintText: 'Ketik nama ${pesanan ? 'outlet' : (pj ? 'pelanggan' : 'supplier')}',
                     suffixIcon: const Icon(Icons.search, size: 20),
                   ),
                 ),
@@ -372,18 +403,19 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                 icon: Icons.place_outlined,
               ),
             ),
-            SizedBox(
-              width: lebar(180),
-              child: DropdownButtonFormField<String>(
-                initialValue: status,
-                decoration: const InputDecoration(labelText: 'Status Pembayaran'),
-                items: [
-                  for (final st in ['Lunas', pj ? 'Piutang' : 'Hutang'])
-                    DropdownMenuItem(value: st, child: Text(st)),
-                ],
-                onChanged: (v) => setState(() => status = v ?? 'Lunas'),
+            if (!pesanan)
+              SizedBox(
+                width: lebar(180),
+                child: DropdownButtonFormField<String>(
+                  initialValue: status,
+                  decoration: const InputDecoration(labelText: 'Status Pembayaran'),
+                  items: [
+                    for (final st in ['Lunas', pj ? 'Piutang' : 'Hutang'])
+                      DropdownMenuItem(value: st, child: Text(st)),
+                  ],
+                  onChanged: (v) => setState(() => status = v ?? 'Lunas'),
+                ),
               ),
-            ),
           ]),
           const SizedBox(height: 20),
           const Text('Daftar Barang', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -643,7 +675,11 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     final bolehUbahHarga = AuthScope.read(context).bolehUbahBarang;
     String? err;
     final items = <ItemTransaksi>[];
-    if (pihak == null) err = 'Pilih ${pj ? 'pelanggan' : 'supplier'} terlebih dahulu.';
+    if (pihak == null) {
+      err = pesanan
+          ? 'Pilih outlet dari daftar pelanggan. Outlet baru ditambahkan lewat check-in atau menu Data Pelanggan.'
+          : 'Pilih ${pj ? 'pelanggan' : 'supplier'} terlebih dahulu.';
+    }
     for (final r in rows) {
       if (r.kode == null) continue;
       final b = s.cariBarang(r.kode!);
@@ -677,6 +713,35 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     }
     if (err != null) {
       setState(() => error = err);
+      return;
+    }
+
+    if (pesanan) {
+      final p = PesananSales(
+        kode: s.kodePesananBaru,
+        tanggal: DateTime.now(),
+        sales: AuthScope.read(context).user?.nama ?? '-',
+        outlet: pihak!,
+        daerah: s.rapikanDaerah(daerah.text),
+        items: items,
+        catatan: catatan.text.trim(),
+        diskon: _potongan(subtotal),
+        kodeKunjungan: widget.kodeKunjungan,
+      );
+      setState(() {
+        menyimpan = true;
+        error = null;
+      });
+      final e = await s.simpanPesananBaru(p);
+      if (!mounted) return;
+      if (e != null) {
+        setState(() {
+          menyimpan = false;
+          error = e;
+        });
+        return;
+      }
+      Navigator.pop(context, p);
       return;
     }
 

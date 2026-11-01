@@ -36,24 +36,36 @@ Hak akses tiap role:
   boleh memberi diskon.
 
 ## Pesanan & kunjungan sales
-Dua menu di bagian **SALES** (khusus Owner dan Admin) untuk memantau pekerjaan sales di lapangan.
-Data kunjungan dan pesanan masuk dari aplikasi Android sales; website membacanya.
-- **Kunjungan Sales**: daftar check-in / check-out sales beserta durasi dan lokasi GPS, filter
-  periode/sales/status, rekap per sales, dan unduh Excel. Detail kunjungan menampilkan koordinat,
-  aktivitas selama kunjungan, dan tombol **Salin Tautan Peta** (Google Maps).
-  Kunjungan otomatis ditandai **Perlu Dicek** kalau durasinya kurang dari 5 menit, check-out
-  lebih dari 200 m dari titik check-in, tidak ada data GPS, atau belum check-out lebih dari
-  8 jam (untuk mencegah kunjungan fiktif).
-- **Pesanan Sales**: daftar pesanan dari sales (status Baru, Diproses, Dibatalkan). Detail pesanan
-  menampilkan barang, harga, diskon, dan kecukupan stok. **Proses jadi Penjualan** membuat
-  transaksi penjualan (stok berkurang, nomor faktur baru) dan mencatat nomor penjualannya di
-  pesanan; pesanan yang stoknya kurang tidak bisa diproses. **Batalkan Pesanan** tidak mengubah
-  stok. Dua admin tidak bisa memproses pesanan yang sama (pesanan "diambil" dulu di database).
-- Mode demo berisi contoh 4 kunjungan dan 3 pesanan. Dengan Supabase, jalankan
-  `supabase/sales.sql`; untuk mencoba sebelum aplikasi Android jadi, jalankan juga
-  `supabase/sales_contoh.sql` (data contoh, bisa dihapus). Check-in dan form pesanan di aplikasi
-  Android sales belum dibuat; tabelnya sudah menyiapkan hak akses agar Sales hanya menambah
-  dan melihat datanya sendiri.
+Dua menu di bagian **SALES**. Sales mencatat pekerjaannya langsung dari aplikasi (web atau
+Android), dan Owner/Admin memantau serta memprosesnya.
+
+**Untuk Sales** (hanya melihat datanya sendiri):
+- **Kunjungan Sales → Check-in**: pilih outlet (atau ketik outlet baru, otomatis masuk Data
+  Pelanggan), izinkan lokasi, lalu simpan. Selama berkunjung ada **Catat Aktivitas**,
+  **Ambil Pesanan**, dan **Check-out**. Check-in/out merekam waktu dan koordinat GPS.
+  Waktu dicatat **server** (bukan jam perangkat) dan lokasi palsu (mock location) ditolak.
+  Satu sales hanya boleh punya satu kunjungan berjalan. Kalau GPS ditolak, Sales boleh lanjut
+  tanpa GPS, tetapi kunjungannya ditandai *Perlu Dicek*.
+- **Pesanan Sales → Pesanan Baru**: form yang sama dengan penjualan (satuan Dus, diskon), harga
+  mengikuti harga jual dan terkunci. Saat sedang berkunjung, outlet dan nomor kunjungan terisi
+  otomatis. Pesanan tersimpan berstatus *Baru* dan stok belum berubah.
+
+**Untuk Owner/Admin**:
+- **Kunjungan Sales**: semua check-in/out dengan durasi dan GPS, filter periode/sales/status,
+  rekap per sales, unduh Excel, dan detail (koordinat, aktivitas, **Salin Tautan Peta**).
+  Kunjungan ditandai **Perlu Dicek** kalau durasinya kurang dari 5 menit, check-out lebih dari
+  200 m dari titik check-in, tidak ada data GPS, atau belum check-out lebih dari 8 jam.
+  Owner juga bisa check-in (untuk uji coba); Admin hanya memantau.
+- **Pesanan Sales**: detail pesanan dengan kecukupan stok, **Proses jadi Penjualan** (transaksi
+  penjualan dibuat, stok berkurang, nomor penjualan tercatat di pesanan; stok kurang = tidak bisa
+  diproses) atau **Batalkan Pesanan**. Dua admin tidak bisa memproses pesanan yang sama.
+
+**Supabase**: jalankan `supabase/sales.sql` (tabel, hak akses, dan fungsi `check_in_kunjungan`,
+`check_out_kunjungan`, `tambah_aktivitas_kunjungan`, `simpan_pesanan_sales`). Data baru hanya
+bisa dibuat lewat fungsi itu, jadi waktu, nomor, dan harga ditentukan server. Opsional:
+`supabase/sales_contoh.sql` berisi data contoh (kode KJT/PST, bisa dihapus). Mode demo berisi
+contoh 4 kunjungan dan 3 pesanan; di demo, kunjungan Rina (akun `sales@sinarsehati.id`) sedang
+berjalan. Di web, browser akan meminta izin lokasi (hanya jalan di `localhost` atau HTTPS).
 
 ## Satuan, Kotak & Dus
 - Setiap barang punya **satuan dasar** (Bh, Lusin, Pasang, Batang, ...). Stok, harga beli, dan

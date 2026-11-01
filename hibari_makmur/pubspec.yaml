@@ -40,6 +40,7 @@ dependencies:
   printing: ^5.14.3
   archive: ^4.0.9
   file_saver: ^0.4.0
+  geolocator: ^14.1.2
 
 dev_dependencies:
   flutter_test:

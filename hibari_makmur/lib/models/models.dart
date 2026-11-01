@@ -319,8 +319,8 @@ class Kunjungan {
     this.lngOut,
     this.daerah = '',
     this.catatan = '',
-    this.aktivitas = const [],
-  });
+    List<AktivitasKunjungan>? aktivitas,
+  }) : aktivitas = aktivitas ?? [];
 
   final String kode;
 
@@ -329,9 +329,12 @@ class Kunjungan {
   final String outlet;
   final String daerah;
   final DateTime checkIn;
-  final DateTime? checkOut;
-  final double? latIn, lngIn, latOut, lngOut;
-  final String catatan;
+  final double? latIn, lngIn;
+
+  /// Diisi saat check-out.
+  DateTime? checkOut;
+  double? latOut, lngOut;
+  String catatan;
   final List<AktivitasKunjungan> aktivitas;
 
   /// Kunjungan yang lebih singkat dari ini dicurigai (bukan kunjungan sungguhan).
@@ -401,7 +404,8 @@ class PesananSales {
 
   static const statusList = ['Baru', 'Diproses', 'Dibatalkan'];
 
-  final String kode;
+  /// Nomor pesanan; dengan Supabase diganti nomor dari database saat disimpan.
+  String kode;
   final DateTime tanggal;
   final String sales;
   final String outlet;

@@ -13,11 +13,12 @@ import 'data/pengguna_repo.dart';
 import 'data/sales_repo.dart';
 import 'data/transaksi_repo.dart';
 import 'shell.dart';
+import 'utils/lokasi.dart';
 import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final state = AppState();
+  final state = AppState()..ambilLokasi = ambilLokasiPerangkat;
   final AuthService auth;
   if (Config.pakaiSupabase) {
     await Supabase.initialize(url: Config.supabaseUrl, publishableKey: Config.supabaseKey);

@@ -7,6 +7,7 @@ import 'barang_repo.dart';
 import 'kontak_repo.dart';
 import 'pengguna_repo.dart';
 import 'sales_repo.dart';
+import '../utils/lokasi.dart';
 import 'transaksi_repo.dart';
 import '../utils/format.dart';
 
@@ -61,6 +62,9 @@ class AppState extends ChangeNotifier {
   TransaksiRepo? transaksiRepo;
   PenggunaRepo? penggunaRepo;
   SalesRepo? salesRepo;
+
+  /// Pengambil lokasi GPS untuk check-in/out; diisi di main.dart. Kosong di tes.
+  AmbilLokasi? ambilLokasi;
 
   /// Pesan error saat memuat kunjungan & pesanan sales (mis. sales.sql belum dijalankan).
   String? errorSales;
@@ -402,6 +406,110 @@ class AppState extends ChangeNotifier {
       _ubahStok(b, isPenjualan ? i.qtyDasar : -i.qtyDasar, 'Batal ${t.kode}', DateTime.now(), sinkron: r == null);
     }
     (isPenjualan ? penjualan : pembelian).remove(t);
+    notifyListeners();
+    return null;
+  }
+
+  // ----------------------------------------------- Kunjungan & pesanan sales
+  /// Kunjungan [sales] yang sedang berlangsung (belum check-out), null kalau tidak ada.
+  Kunjungan? kunjunganAktif(String sales) {
+    Kunjungan? hasil;
+    for (final k in kunjungan) {
+      if (k.sales == sales && k.berlangsung && (hasil == null || k.checkIn.isAfter(hasil.checkIn))) hasil = k;
+    }
+    return hasil;
+  }
+
+  /// Check-in ke [outlet]. Satu sales hanya boleh punya satu kunjungan berjalan.
+  /// Dengan Supabase, waktu dan nomor kunjungan dibuat database.
+  Future<String?> checkIn({
+    required String sales,
+    required String outlet,
+    String daerah = '',
+    Koordinat? lokasi,
+    String catatan = '',
+  }) async {
+    final aktif = kunjunganAktif(sales);
+    if (aktif != null) return 'Anda masih punya kunjungan yang belum check-out (${aktif.kode}).';
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        await r.checkIn(outlet: outlet, daerah: daerah, lat: lokasi?.lat, lng: lokasi?.lng, catatan: catatan);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+      await muatSalesDariSupabase();
+      return null;
+    }
+    kunjungan.insert(
+      0,
+      Kunjungan(
+        kode: _kodeBerikut('KJ', kunjungan.map((e) => e.kode), 5),
+        sales: sales,
+        outlet: outlet,
+        daerah: daerah,
+        checkIn: DateTime.now(),
+        latIn: lokasi?.lat,
+        lngIn: lokasi?.lng,
+        catatan: catatan,
+      ),
+    );
+    notifyListeners();
+    return null;
+  }
+
+  Future<String?> checkOut(Kunjungan k, {Koordinat? lokasi, String catatan = ''}) async {
+    if (!k.berlangsung) return 'Kunjungan ${k.kode} sudah check-out.';
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        await r.checkOut(k.kode, lat: lokasi?.lat, lng: lokasi?.lng, catatan: catatan);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+      await muatSalesDariSupabase();
+      return null;
+    }
+    k
+      ..checkOut = DateTime.now()
+      ..latOut = lokasi?.lat
+      ..lngOut = lokasi?.lng;
+    if (catatan.isNotEmpty) k.catatan = k.catatan.isEmpty ? catatan : '${k.catatan}\n$catatan';
+    notifyListeners();
+    return null;
+  }
+
+  Future<String?> tambahAktivitas(Kunjungan k, String keterangan) async {
+    if (!k.berlangsung) return 'Kunjungan ${k.kode} sudah check-out.';
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        await r.tambahAktivitas(k.kode, keterangan);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+      await muatSalesDariSupabase();
+      return null;
+    }
+    k.aktivitas.add(AktivitasKunjungan(waktu: DateTime.now(), keterangan: keterangan));
+    notifyListeners();
+    return null;
+  }
+
+  /// Menyimpan pesanan sales baru (status Baru). Dengan Supabase, nomor pesanan
+  /// diganti nomor dari database dan harga Sales dihitung ulang di server.
+  Future<String?> simpanPesananBaru(PesananSales p) async {
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        p.kode = await r.simpanPesanan(p);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+      await muatSalesDariSupabase();
+      return null;
+    }
+    pesananSales.insert(0, p);
     notifyListeners();
     return null;
   }

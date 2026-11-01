@@ -162,13 +162,15 @@ void main() {
         // Detail pesanan & kunjungan sales, serta dialog proses pesanan
         for (final (menu, tooltip) in [
           ('Pesanan Sales', 'Detail Pesanan'),
+          ('Pesanan Sales', 'Pesanan Baru'),
+          ('Kunjungan Sales', 'Check-in'),
           ('Pesanan Sales', 'Proses jadi Penjualan'),
           ('Kunjungan Sales', 'Detail Kunjungan'),
         ]) {
           nav.buka(menu);
           await tester.pumpAndSettle();
           _lokasi = '$tooltip ($menu)';
-          final tombol = find.byTooltip(tooltip);
+          final tombol = find.byTooltip(tooltip).evaluate().isNotEmpty ? find.byTooltip(tooltip) : find.text(tooltip);
           if (tombol.evaluate().isNotEmpty) {
             await tester.ensureVisible(tombol.first);
             await tester.tap(tombol.first, warnIfMissed: false);

@@ -5,12 +5,14 @@ import 'package:hibari_makmur/data/app_state.dart';
 import 'package:hibari_makmur/main.dart';
 import 'package:hibari_makmur/models/models.dart';
 import 'package:hibari_makmur/shell.dart';
+import 'package:hibari_makmur/utils/lokasi.dart';
 
 Future<AppState> _bukaApp(WidgetTester tester, String email) async {
   tester.view.physicalSize = const Size(1600, 1100);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final state = AppState();
+  // GPS tidak ada di tes, jadi lokasinya dipalsukan.
+  final state = AppState()..ambilLokasi = () async => const Koordinat(5.5483, 95.3238, akurasi: 10);
   final auth = DemoAuthService(state, jeda: Duration.zero);
   await auth.login(email, DemoAuthService.passwordDemo);
   await tester.pumpWidget(SinarSehatiApp(state: state, auth: auth));
@@ -178,11 +180,182 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Menu Sales hanya untuk Owner dan Admin', (tester) async {
+  test('Check-in, aktivitas, dan check-out mengubah kunjungan', () async {
+    final s = AppState();
+    expect(s.kunjunganAktif('Budi Sales'), isNull);
+    expect(
+        await s.checkIn(
+            sales: 'Budi Sales', outlet: 'TOKO MAJU', daerah: 'Banda Aceh', lokasi: const Koordinat(5.5, 95.3)),
+        isNull);
+    final k = s.kunjunganAktif('Budi Sales')!;
+    expect(k.kode, 'KJ00005');
+    expect(k.adaGps, isTrue);
+    expect(k.berlangsung, isTrue);
+
+    // Satu sales hanya boleh punya satu kunjungan berjalan.
+    expect(await s.checkIn(sales: 'Budi Sales', outlet: 'KO FENDY'), contains('belum check-out'));
+
+    expect(await s.tambahAktivitas(k, 'Cek stok'), isNull);
+    expect(k.aktivitas.single.keterangan, 'Cek stok');
+    expect(await s.checkOut(k, lokasi: const Koordinat(5.5, 95.3), catatan: 'Pesan 1 dus'), isNull);
+    expect(k.berlangsung, isFalse);
+    expect(k.catatan, 'Pesan 1 dus');
+    expect(k.latOut, 5.5);
+
+    expect(await s.checkOut(k), contains('sudah check-out'));
+    expect(await s.tambahAktivitas(k, 'Terlambat'), contains('sudah check-out'));
+    expect(s.kunjunganAktif('Budi Sales'), isNull);
+  });
+
+  test('Pesanan baru disimpan berstatus Baru tanpa mengubah stok', () async {
+    final s = AppState();
+    final b = s.barang.first;
+    final stok = b.stok;
+    final p = PesananSales(
+      kode: s.kodePesananBaru,
+      tanggal: DateTime.now(),
+      sales: 'Rina Lestari',
+      outlet: 'TOKO MAJU',
+      items: [ItemTransaksi(kodeBarang: b.kode, namaBarang: b.nama, satuan: b.satuan, qty: 2, harga: b.hargaJual)],
+    );
+    expect(p.kode, 'PS00004');
+    expect(await s.simpanPesananBaru(p), isNull);
+    expect(s.pesananSales.first, same(p));
+    expect(p.baru, isTrue);
+    expect(b.stok, stok);
+    expect(s.penjualan, isEmpty);
+  });
+
+  testWidgets('Sales check-out dari kunjungan yang sedang berjalan', (tester) async {
+    final state = await _bukaApp(tester, 'sales@sinarsehati.id');
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sedang berkunjung di TOKO MAJU'), findsOneWidget);
+    // Sales hanya melihat datanya sendiri, tanpa rekap seluruh sales.
+    expect(find.text('Rekap per Sales'), findsNothing);
+
+    await tester.tap(find.text('Check-out').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Lokasi didapat: 5.54830, 95.32380'), findsOneWidget);
+    await tester.tap(find.text('Check-out').last);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    expect(state.kunjunganAktif('Rina Lestari'), isNull);
+    expect(find.textContaining('Check-out berhasil'), findsOneWidget);
+    expect(find.text('Check-in'), findsOneWidget);
+  });
+
+  testWidgets('Sales check-in di outlet baru menambahkannya ke Data Pelanggan', (tester) async {
+    final state = await _bukaApp(tester, 'sales@sinarsehati.id');
+    final aktif = state.kunjunganAktif('Rina Lestari')!;
+    await state.checkOut(aktif);
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Check-in').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Outlet yang dikunjungi'), 'TOKO BARU');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Outlet baru akan ditambahkan'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Daerah outlet baru'), 'sabang');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check-in Kunjungan')); // menutup daftar saran, bukan dialog
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check-in').last);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final k = state.kunjunganAktif('Rina Lestari')!;
+    expect(k.outlet, 'TOKO BARU');
+    expect(k.daerah, 'Sabang');
+    expect(k.latIn, 5.5483);
+    expect(state.cariKontak(false, 'TOKO BARU')?.daerah, 'Sabang');
+    expect(find.textContaining('Sedang berkunjung di TOKO BARU'), findsOneWidget);
+  });
+
+  testWidgets('Check-in tanpa GPS dibolehkan tetapi ditandai Perlu Dicek', (tester) async {
+    final state = await _bukaApp(tester, 'sales@sinarsehati.id');
+    state.ambilLokasi = () async => throw const LokasiGagal('Izin lokasi ditolak.');
+    await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Check-in').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Izin lokasi ditolak.'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Outlet yang dikunjungi'), 'TOKO MAJU');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check-in Kunjungan')); // menutup daftar saran, bukan dialog
+    await tester.pumpAndSettle();
+
+    // Tanpa memilih "tanpa GPS", check-in ditolak.
+    await tester.tap(find.text('Check-in').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Lokasi belum didapat'), findsOneWidget);
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check-in').last);
+    await tester.pumpAndSettle();
+
+    final k = state.kunjunganAktif('Rina Lestari')!;
+    expect(k.adaGps, isFalse);
+    expect(k.peringatan, contains('Tidak ada data GPS saat check-in'));
+  });
+
+  testWidgets('Sales mengambil pesanan atas kunjungan yang berjalan', (tester) async {
+    final state = await _bukaApp(tester, 'sales@sinarsehati.id');
+    final b = state.barang.firstWhere((e) => e.nama == 'Besi Beton 10mm');
+    final stok = b.stok;
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Pesanan Sales');
+    await tester.pumpAndSettle();
+    // Sales tidak bisa memproses atau membatalkan pesanan.
+    expect(find.byTooltip('Proses jadi Penjualan'), findsNothing);
+    expect(find.byTooltip('Batalkan Pesanan'), findsNothing);
+
+    await tester.tap(find.text('Pesanan Baru'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Outlet / Pelanggan'), findsOneWidget);
+    expect(find.text('Status Pembayaran'), findsNothing);
+    await tester.enterText(find.widgetWithText(TextField, 'Barang 1'), b.nama);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('${b.kode} — ${b.nama}').last);
+    await tester.pumpAndSettle();
+    // Harga mengikuti harga jual dan terkunci untuk Sales.
+    expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Harga / ${b.satuan}')).readOnly, isTrue);
+    await tester.tap(find.text('Simpan Pesanan'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final p = state.pesananSales.first;
+    expect(p.kode, 'PS00004');
+    expect(p.sales, 'Rina Lestari');
+    expect(p.outlet, 'TOKO MAJU');
+    expect(p.kodeKunjungan, 'KJ00004');
+    expect(p.baru, isTrue);
+    expect(p.items.single.harga, b.hargaJual);
+    expect(b.stok, stok);
+    expect(find.textContaining('PS00004 tersimpan'), findsOneWidget);
+  });
+
+  testWidgets('Check-in hanya untuk Sales dan Owner, admin hanya memantau', (tester) async {
+    await _bukaApp(tester, 'admin@sinarsehati.id');
+    Finder diSidebar(String t) => find.descendant(of: find.byType(Sidebar), matching: find.text(t));
+    expect(diSidebar('Pesanan Sales'), findsOneWidget);
+    expect(diSidebar('Kunjungan Sales'), findsOneWidget);
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
+    await tester.pumpAndSettle();
+    expect(find.text('Rekap per Sales'), findsOneWidget);
+    expect(find.text('Kunjungan Saya'), findsNothing);
+    expect(find.text('Check-in'), findsNothing);
+  });
+
+  testWidgets('Sales melihat menu Sales tetapi bukan Pembelian', (tester) async {
     await _bukaApp(tester, 'sales@sinarsehati.id');
     Finder diSidebar(String t) => find.descendant(of: find.byType(Sidebar), matching: find.text(t));
     expect(diSidebar('Penjualan'), findsOneWidget);
-    expect(diSidebar('Pesanan Sales'), findsNothing);
-    expect(diSidebar('Kunjungan Sales'), findsNothing);
+    expect(diSidebar('Pesanan Sales'), findsOneWidget);
+    expect(diSidebar('Kunjungan Sales'), findsOneWidget);
+    expect(diSidebar('Pembelian'), findsNothing);
   });
 }

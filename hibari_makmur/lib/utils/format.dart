@@ -40,6 +40,13 @@ double parseAngka(String s) =>
 
 String _dua(int n) => n.toString().padLeft(2, '0');
 
+/// "1 j 15 m" / "42 menit" / "-" (belum ada durasi).
+String teksDurasi(Duration? d) {
+  if (d == null) return '-';
+  if (d.inHours > 0) return '${d.inHours} j ${d.inMinutes % 60} m';
+  return '${d.inMinutes} menit';
+}
+
 /// 09.05
 String jam(DateTime d) => '${_dua(d.hour)}.${_dua(d.minute)}';
 
