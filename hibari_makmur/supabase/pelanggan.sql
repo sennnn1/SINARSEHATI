@@ -28,12 +28,19 @@ create trigger pelanggan_diubah_pada before update on public.pelanggan
 -- Keamanan: hanya pengguna yang sudah login di aplikasi yang boleh akses.
 alter table public.pelanggan enable row level security;
 
+-- Semua yang login boleh melihat, menambah (Sales menambah outlet dari lapangan),
+-- dan mengubah pelanggan. Menghapus hanya Owner/Admin: policy-nya ada di
+-- pengguna.sql karena butuh tabel pengguna.
 drop policy if exists "pelanggan_baca" on public.pelanggan;
 drop policy if exists "pelanggan_tulis" on public.pelanggan;
+drop policy if exists "pelanggan_tambah" on public.pelanggan;
+drop policy if exists "pelanggan_ubah" on public.pelanggan;
 create policy "pelanggan_baca" on public.pelanggan
   for select to authenticated using (true);
-create policy "pelanggan_tulis" on public.pelanggan
-  for all to authenticated using (true) with check (true);
+create policy "pelanggan_tambah" on public.pelanggan
+  for insert to authenticated with check (true);
+create policy "pelanggan_ubah" on public.pelanggan
+  for update to authenticated using (true) with check (true);
 
 -- Pelanggan "UMUM" untuk pembeli eceran yang tidak dicatat namanya.
 insert into public.pelanggan (kode, nama, alamat)

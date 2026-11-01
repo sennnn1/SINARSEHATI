@@ -9,6 +9,7 @@ import 'config.dart';
 import 'data/app_state.dart';
 import 'data/barang_repo.dart';
 import 'data/kontak_repo.dart';
+import 'data/pengaturan_repo.dart';
 import 'data/pengguna_repo.dart';
 import 'data/sales_repo.dart';
 import 'data/transaksi_repo.dart';
@@ -27,11 +28,16 @@ Future<void> main() async {
     state
       ..repo = BarangRepo(db)
       ..pelangganRepo = KontakRepo(db, 'pelanggan')
+      ..supplierRepo = KontakRepo(db, 'supplier')
+      ..pengaturanRepo = PengaturanRepo(db)
       ..transaksiRepo = TransaksiRepo(db)
       ..penggunaRepo = SupabasePenggunaRepo(db)
       ..salesRepo = SalesRepo(db);
-    // Daftar pengguna contoh hanya untuk mode demo.
+    // Pengguna, supplier, dan kunjungan/pesanan contoh hanya untuk mode demo.
     state.pengguna.clear();
+    state.supplier.clear();
+    state.kunjungan.clear();
+    state.pesananSales.clear();
     // Tabel di Supabase hanya boleh dibaca pengguna yang sudah login (RLS),
     // jadi semua data diambil sekali setelah login.
     db.auth.onAuthStateChange.listen((e) {

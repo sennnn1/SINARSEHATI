@@ -69,17 +69,10 @@ alter table public.transaksi enable row level security;
 alter table public.transaksi_item enable row level security;
 alter table public.mutasi_stok enable row level security;
 
+-- Policy lama yang membolehkan semua akun mengubah apa saja (diganti di akhir file).
 drop policy if exists "transaksi_akses" on public.transaksi;
-create policy "transaksi_akses" on public.transaksi
-  for all to authenticated using (true) with check (true);
-
 drop policy if exists "transaksi_item_akses" on public.transaksi_item;
-create policy "transaksi_item_akses" on public.transaksi_item
-  for all to authenticated using (true) with check (true);
-
 drop policy if exists "mutasi_stok_akses" on public.mutasi_stok;
-create policy "mutasi_stok_akses" on public.mutasi_stok
-  for all to authenticated using (true) with check (true);
 
 -- ------------------------------------------------------------ peran_saya
 -- Role pengguna yang login (Owner/Admin/Sales); null kalau akun belum aktif.
@@ -318,3 +311,30 @@ begin
   insert into public.mutasi_stok (kode_barang, nama_barang, perubahan, stok_akhir, keterangan)
   values (b.kode, b.nama, v_baru - b.stok, v_baru, coalesce(p_keterangan, ''));
 end $$;
+
+-- ------------------------------------------------------- Hak akses tabel
+-- Transaksi, item, dan kartu stok hanya dibuat / dihapus lewat fungsi di atas
+-- (simpan_transaksi, hapus_transaksi, sesuaikan_stok) supaya stok, nomor
+-- faktur, dan harga selalu konsisten. Lewat API langsung, akun aktif hanya
+-- boleh membaca dan mengubah status pembayaran (Lunas / Piutang / Hutang).
+drop policy if exists "transaksi_baca" on public.transaksi;
+create policy "transaksi_baca" on public.transaksi
+  for select to authenticated using (public.peran_saya() is not null);
+
+drop policy if exists "transaksi_ubah_status" on public.transaksi;
+create policy "transaksi_ubah_status" on public.transaksi
+  for update to authenticated
+  using (public.peran_saya() is not null)
+  with check (public.peran_saya() is not null);
+
+drop policy if exists "transaksi_item_baca" on public.transaksi_item;
+create policy "transaksi_item_baca" on public.transaksi_item
+  for select to authenticated using (public.peran_saya() is not null);
+
+drop policy if exists "mutasi_stok_baca" on public.mutasi_stok;
+create policy "mutasi_stok_baca" on public.mutasi_stok
+  for select to authenticated using (public.peran_saya() is not null);
+
+revoke insert, update, delete on public.transaksi, public.transaksi_item, public.mutasi_stok from authenticated;
+grant select on public.transaksi, public.transaksi_item, public.mutasi_stok to authenticated;
+grant update (status) on public.transaksi to authenticated;

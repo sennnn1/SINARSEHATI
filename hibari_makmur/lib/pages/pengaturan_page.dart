@@ -19,22 +19,17 @@ class _PengaturanPageState extends State<PengaturanPage> {
   final alamat = TextEditingController();
   final telepon = TextEditingController();
   final email = TextEditingController();
-  bool _terisi = false;
+  /// Profil yang terakhir dimasukkan ke form. Kalau profil di state berganti
+  /// (mis. selesai dimuat dari Supabase), form diisi ulang supaya tidak
+  /// menyimpan profil bawaan menimpa data di database.
+  ProfilToko? _sumber;
 
-  void _isiForm() {
-    final p = AppScope.read(context).profil;
+  void _isiForm(ProfilToko p) {
+    _sumber = p;
     nama.text = p.nama;
     alamat.text = p.alamat;
     telepon.text = p.telepon;
     email.text = p.email;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_terisi) return;
-    _isiForm();
-    _terisi = true;
   }
 
   @override
@@ -48,10 +43,27 @@ class _PengaturanPageState extends State<PengaturanPage> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
+    if (!identical(s.profil, _sumber)) _isiForm(s.profil);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const PageHeader(title: 'Pengaturan', subtitle: 'Profil toko dan pengelolaan data aplikasi'),
+        if (s.errorPengaturan != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF2F2),
+              border: Border.all(color: const Color(0xFFFECACA)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(children: [
+              const Icon(Icons.cloud_off_outlined, color: AppColors.red),
+              const SizedBox(width: 10),
+              Expanded(child: Text(s.errorPengaturan!, style: const TextStyle(color: AppColors.red))),
+              TextButton(onPressed: s.muatPengaturanDariSupabase, child: const Text('Coba lagi')),
+            ]),
+          ),
         TwoColumn(
           left: SectionCard(
             title: 'Profil Toko',
@@ -177,7 +189,7 @@ class _PengaturanPageState extends State<PengaturanPage> {
                           if (!ok) return;
                           s.muatDataContoh();
                           if (context.mounted) {
-                            _isiForm();
+                            _isiForm(s.profil);
                             toast(context, 'Data dikembalikan ke data contoh');
                           }
                         },

@@ -294,6 +294,41 @@ class PengaturanFaktur {
   List<String> labelLembar;
 
   bool get struk => ukuran.startsWith('Struk');
+
+  /// Untuk disimpan di kolom `faktur` (jsonb) tabel pengaturan_toko.
+  Map<String, dynamic> keMap() => {
+        'ukuran': ukuran,
+        'judulPenjualan': judulPenjualan,
+        'judulPembelian': judulPembelian,
+        'catatanKaki': catatanKaki,
+        'tampilkanLogo': tampilkanLogo,
+        'tampilkanTandaTangan': tampilkanTandaTangan,
+        'tampilkanTerbilang': tampilkanTerbilang,
+        'hitamPutih': hitamPutih,
+        'rangkap': rangkap,
+        'labelLembar': labelLembar,
+      };
+
+  /// Kebalikan [keMap]; isian yang tidak ada memakai nilai bawaan.
+  factory PengaturanFaktur.dariMap(Map<String, dynamic> m) {
+    final d = PengaturanFaktur();
+    T ambil<T>(String k, T bawaan) => m[k] is T ? m[k] as T : bawaan;
+    final ukuran = ambil('ukuran', d.ukuran);
+    final rangkap = ambil('rangkap', d.rangkap);
+    final label = m['labelLembar'];
+    return PengaturanFaktur(
+      ukuran: ukuranList.contains(ukuran) ? ukuran : d.ukuran,
+      judulPenjualan: ambil('judulPenjualan', d.judulPenjualan),
+      judulPembelian: ambil('judulPembelian', d.judulPembelian),
+      catatanKaki: ambil('catatanKaki', d.catatanKaki),
+      tampilkanLogo: ambil('tampilkanLogo', d.tampilkanLogo),
+      tampilkanTandaTangan: ambil('tampilkanTandaTangan', d.tampilkanTandaTangan),
+      tampilkanTerbilang: ambil('tampilkanTerbilang', d.tampilkanTerbilang),
+      hitamPutih: ambil('hitamPutih', d.hitamPutih),
+      rangkap: rangkapList.contains(rangkap) ? rangkap : d.rangkap,
+      labelLembar: label is List && label.length == 3 ? [for (final l in label) '$l'] : null,
+    );
+  }
 }
 
 /// Satu catatan aktivitas sales selama kunjungan, mis. "Menawarkan produk baru".

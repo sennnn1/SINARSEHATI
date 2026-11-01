@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import 'barang_repo.dart';
 import 'kontak_repo.dart';
+import 'pengaturan_repo.dart';
 import 'pengguna_repo.dart';
 import 'sales_repo.dart';
 import '../utils/lokasi.dart';
@@ -59,6 +60,8 @@ class AppState extends ChangeNotifier {
   /// Diisi di main.dart saat aplikasi memakai Supabase.
   BarangRepo? repo;
   KontakRepo? pelangganRepo;
+  KontakRepo? supplierRepo;
+  PengaturanRepo? pengaturanRepo;
   TransaksiRepo? transaksiRepo;
   PenggunaRepo? penggunaRepo;
   SalesRepo? salesRepo;
@@ -78,6 +81,12 @@ class AppState extends ChangeNotifier {
   /// Pesan error saat memuat pelanggan (mis. tabel belum dibuat di Supabase).
   String? errorPelanggan;
 
+  /// Pesan error saat memuat supplier (mis. supplier.sql belum dijalankan).
+  String? errorSupplier;
+
+  /// Pesan error saat memuat profil toko & pengaturan faktur.
+  String? errorPengaturan;
+
   /// True selama daftar barang sedang diambil dari Supabase.
   bool memuatBarang = false;
 
@@ -88,6 +97,8 @@ class AppState extends ChangeNotifier {
   Future<void> muatDariSupabase() => Future.wait([
         muatBarangDariSupabase(),
         muatPelangganDariSupabase(),
+        muatSupplierDariSupabase(),
+        muatPengaturanDariSupabase(),
         muatTransaksiDariSupabase(),
         muatPenggunaDariSupabase(),
         muatSalesDariSupabase(),
@@ -172,6 +183,45 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Mengganti daftar supplier dengan isi tabel `supplier` di Supabase.
+  Future<void> muatSupplierDariSupabase() async {
+    final r = supplierRepo;
+    if (r == null) return;
+    try {
+      final data = await r.semua();
+      supplier
+        ..clear()
+        ..addAll(data);
+      errorSupplier = null;
+    } catch (e) {
+      errorSupplier = 'Data supplier belum bisa dimuat dari Supabase. '
+          'Pastikan supabase/supplier.sql sudah dijalankan. ($e)';
+      debugPrint(errorSupplier);
+    }
+    notifyListeners();
+  }
+
+  /// Mengganti profil toko & pengaturan faktur dengan isi tabel `pengaturan_toko`.
+  Future<void> muatPengaturanDariSupabase() async {
+    final r = pengaturanRepo;
+    if (r == null) return;
+    try {
+      final data = await r.muat();
+      if (data == null) {
+        errorPengaturan = 'Profil toko belum ada di Supabase. Jalankan supabase/pengaturan.sql.';
+      } else {
+        profil = data.profil;
+        faktur = data.faktur;
+        errorPengaturan = null;
+      }
+    } catch (e) {
+      errorPengaturan = 'Profil toko belum bisa dimuat dari Supabase. '
+          'Pastikan supabase/pengaturan.sql sudah dijalankan. ($e)';
+      debugPrint(errorPengaturan);
+    }
+    notifyListeners();
+  }
+
   /// Mengganti daftar pelanggan dengan isi tabel `pelanggan` di Supabase.
   Future<void> muatPelangganDariSupabase() async {
     final r = pelangganRepo;
@@ -216,8 +266,8 @@ class AppState extends ChangeNotifier {
     if (r != null) _tangkapError(aksi(r));
   }
 
-  void _sinkronPelanggan(Future<void> Function(KontakRepo r) aksi) {
-    final r = pelangganRepo;
+  void _sinkronKontak(bool isSupplier, Future<void> Function(KontakRepo r) aksi) {
+    final r = isSupplier ? supplierRepo : pelangganRepo;
     if (r != null) _tangkapError(aksi(r));
   }
 
@@ -319,13 +369,13 @@ class AppState extends ChangeNotifier {
     } else {
       list.add(k);
     }
-    if (!isSupplier) _sinkronPelanggan((r) => r.simpan(k, kodeLama: kodeLama));
+    _sinkronKontak(isSupplier, (r) => r.simpan(k, kodeLama: kodeLama));
     notifyListeners();
   }
 
   void hapusKontak(bool isSupplier, String kode) {
     (isSupplier ? supplier : pelanggan).removeWhere((e) => e.kode == kode);
-    if (!isSupplier) _sinkronPelanggan((r) => r.hapus(kode));
+    _sinkronKontak(isSupplier, (r) => r.hapus(kode));
     notifyListeners();
   }
 
@@ -670,6 +720,8 @@ class AppState extends ChangeNotifier {
 
   void simpanFaktur(PengaturanFaktur f) {
     faktur = f;
+    final r = pengaturanRepo;
+    if (r != null) _tangkapError(r.simpanFaktur(f));
     notifyListeners();
   }
 
@@ -715,6 +767,8 @@ class AppState extends ChangeNotifier {
 
   void simpanProfil(ProfilToko p) {
     profil = p;
+    final r = pengaturanRepo;
+    if (r != null) _tangkapError(r.simpanProfil(p));
     notifyListeners();
   }
 

@@ -71,7 +71,7 @@ class _KontakPageState extends State<KontakPage> {
             ),
           ],
         ),
-        if (!sup && s.errorPelanggan != null)
+        if ((sup ? s.errorSupplier : s.errorPelanggan) != null)
           Container(
             margin: const EdgeInsets.only(bottom: 16),
             padding: const EdgeInsets.all(12),
@@ -85,9 +85,12 @@ class _KontakPageState extends State<KontakPage> {
                 const Icon(Icons.cloud_off_outlined, color: AppColors.red),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(s.errorPelanggan!, style: const TextStyle(color: AppColors.red)),
+                  child: Text((sup ? s.errorSupplier : s.errorPelanggan)!, style: const TextStyle(color: AppColors.red)),
                 ),
-                TextButton(onPressed: s.muatPelangganDariSupabase, child: const Text('Coba lagi')),
+                TextButton(
+                  onPressed: sup ? s.muatSupplierDariSupabase : s.muatPelangganDariSupabase,
+                  child: const Text('Coba lagi'),
+                ),
               ],
             ),
           ),

@@ -138,6 +138,8 @@ berjalan. Di web, browser akan meminta izin lokasi (hanya jalan di `localhost` a
    `supabase/transaksi.sql` (tabel `transaksi`, `transaksi_item`, `mutasi_stok`, dan fungsi
    `simpan_transaksi`, `hapus_transaksi`, `sesuaikan_stok`), lalu `supabase/pengguna.sql`
    (tabel `pengguna` berisi role & status akun). Semuanya aman dijalankan ulang.
+   Lanjutkan dengan `supabase/satuan_barang.sql`, `supabase/supplier.sql`,
+   `supabase/pengaturan.sql` (profil toko & pengaturan faktur), dan `supabase/sales.sql`.
 7. Salin `supabase.example.json` menjadi `supabase.json`, isi URL & publishable key
    (Project Settings → API). File ini tidak ikut di-commit.
 8. Di VS Code: buka folder `D:\SKRIPSI`, menu Run and Debug → pilih
@@ -146,26 +148,34 @@ berjalan. Di web, browser akan meminta izin lokasi (hanya jalan di `localhost` a
 
 Kalau Excel berubah, buat ulang SQL-nya: `python tool/excel_ke_sql.py ../PRICE_LIST_tanpa_harga.xlsx`.
 
-Yang tersimpan di Supabase setelah login: data barang (`lib/data/barang_repo.dart`), pelanggan
-(`lib/data/kontak_repo.dart`), serta penjualan, pembelian, dan kartu stok
-(`lib/data/transaksi_repo.dart`). Menyimpan/menghapus transaksi memakai fungsi database, jadi
-nomor faktur, stok, dan kartu stok berubah bersamaan dan nomor faktur tidak bentrok walau dua kasir
-menyimpan bersamaan. Supplier, pengguna, profil toko, dan pengaturan faktur masih di memori.
+Yang tersimpan di Supabase setelah login: barang, pelanggan, supplier, penjualan, pembelian,
+kartu stok, pengguna, profil toko & pengaturan faktur, serta kunjungan & pesanan sales.
+Menyimpan/menghapus transaksi memakai fungsi database, jadi nomor faktur, stok, dan kartu stok
+berubah bersamaan dan nomor faktur tidak bentrok walau dua kasir menyimpan bersamaan.
+Daftar biaya (belum punya halaman) masih di memori.
 
 Mode demo tidak lagi berisi contoh transaksi; penjualan & pembelian mulai kosong.
 
-Catatan keamanan: status *nonaktif* menolak login di aplikasi (dan dicek ulang tiap sesi
-diperbarui). Tabel `barang` dibatasi per role di database (policy di akhir `pengguna.sql`):
-semua boleh membaca, hanya Owner/Admin yang boleh menambah, mengubah stok/harga, atau menghapus.
-Fungsi `simpan_transaksi` memakai harga jual dari database untuk Sales dan menolak pembelian
-dari Sales; `sesuaikan_stok` hanya untuk Owner/Admin. Tabel lain (transaksi, pelanggan) belum
-dibatasi per role; pembatasan menu masih di sisi aplikasi.
+Catatan keamanan (hak akses dijaga di database, bukan hanya menu aplikasi):
+- Akun *nonaktif* ditolak login (dicek ulang tiap sesi diperbarui) dan tidak bisa membaca tabel
+  transaksi, supplier, pengaturan, kunjungan, maupun pesanan.
+- **Barang**: semua boleh membaca; hanya Owner/Admin yang boleh menambah, mengubah stok/harga,
+  atau menghapus.
+- **Transaksi, item, kartu stok**: hanya dibuat/dihapus lewat fungsi `simpan_transaksi`,
+  `hapus_transaksi`, dan `sesuaikan_stok`; lewat API langsung hanya bisa dibaca dan diubah
+  status pembayarannya. `simpan_transaksi` memakai harga jual dari database untuk Sales dan
+  menolak pembelian dari Sales; `sesuaikan_stok` hanya untuk Owner/Admin.
+- **Pelanggan**: semua boleh menambah/mengubah (Sales menambah outlet), menghapus hanya Owner/Admin.
+- **Supplier & pengaturan toko**: semua boleh membaca, mengubah hanya Owner/Admin.
+- **Kunjungan & pesanan sales**: lihat bagian *Pesanan & kunjungan sales*.
 
-**Setelah update diskon, hak akses Sales, dan satuan Kotak/Dus**, jalankan di SQL Editor
-dengan urutan: `supabase/transaksi.sql`, `supabase/pengguna.sql`, lalu `supabase/satuan_barang.sql`
-(mengisi satuan Bh/Lusin dan isi Kotak/Dus untuk barang yang sudah ada; barang yang satuannya
-sudah diubah di aplikasi tidak disentuh). Untuk menu Pesanan Sales dan Kunjungan Sales,
-jalankan lagi `supabase/sales.sql` (setelah ketiganya).
+**Setelah update** diskon, hak akses, satuan Kotak/Dus, supplier, dan pengaturan, jalankan di
+SQL Editor dengan urutan: `supabase/pelanggan.sql`, `supabase/transaksi.sql`,
+`supabase/pengguna.sql`, `supabase/satuan_barang.sql`, `supabase/supplier.sql`,
+`supabase/pengaturan.sql`, lalu `supabase/sales.sql`. Semuanya aman dijalankan ulang;
+`satuan_barang.sql` dan `pengaturan.sql` tidak menimpa data yang sudah diubah di aplikasi.
+Supplier contoh dari mode demo tidak ikut ke database; masukkan supplier asli lewat menu
+Data Supplier.
 
 ## Struktur
 - `lib/main.dart` — entry point, memilih mode demo / Supabase, `AuthGate`

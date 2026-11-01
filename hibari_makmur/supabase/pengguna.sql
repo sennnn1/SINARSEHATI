@@ -155,3 +155,8 @@ create policy "barang_ubah" on public.barang
   with check (public.peran_saya() in ('Owner', 'Admin'));
 create policy "barang_hapus" on public.barang
   for delete to authenticated using (public.peran_saya() in ('Owner', 'Admin'));
+
+-- ------------------------------------------- Hak akses hapus tabel pelanggan
+drop policy if exists "pelanggan_hapus" on public.pelanggan;
+create policy "pelanggan_hapus" on public.pelanggan
+  for delete to authenticated using (public.peran_saya() in ('Owner', 'Admin'));
