@@ -48,7 +48,7 @@ class SupabasePenggunaRepo implements PenggunaRepo {
 String pesanErrorPengguna(Object e) {
   if (e is PostgrestException) {
     if (e.code == '42P01' || e.code == 'PGRST205') {
-      return 'Tabel pengguna belum ada di Supabase. Jalankan supabase/pengguna.sql di SQL Editor.';
+      return 'Tabel pengguna belum ada di Supabase. Jalankan isi supabase/jalankan_semua.sql di SQL Editor.';
     }
     return e.message;
   }

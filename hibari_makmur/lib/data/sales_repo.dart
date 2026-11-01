@@ -7,7 +7,8 @@ String pesanErrorSales(Object e) {
   if (e is PostgrestException) {
     // Tabel atau fungsi belum dibuat di Supabase.
     if (const {'PGRST205', '42P01', 'PGRST202'}.contains(e.code)) {
-      return 'Jalankan supabase/sales.sql di SQL Editor Supabase.';
+      return 'Database belum diperbarui. Jalankan (ulang) isi supabase/jalankan_semua.sql '
+          'di SQL Editor Supabase.';
     }
     return e.message;
   }

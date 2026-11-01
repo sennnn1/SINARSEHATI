@@ -195,7 +195,7 @@ class AppState extends ChangeNotifier {
       errorSupplier = null;
     } catch (e) {
       errorSupplier = 'Data supplier belum bisa dimuat dari Supabase. '
-          'Pastikan supabase/supplier.sql sudah dijalankan. ($e)';
+          'Pastikan isi supabase/jalankan_semua.sql sudah dijalankan. ($e)';
       debugPrint(errorSupplier);
     }
     notifyListeners();
@@ -208,7 +208,7 @@ class AppState extends ChangeNotifier {
     try {
       final data = await r.muat();
       if (data == null) {
-        errorPengaturan = 'Profil toko belum ada di Supabase. Jalankan supabase/pengaturan.sql.';
+        errorPengaturan = 'Profil toko belum ada di Supabase. Jalankan isi supabase/jalankan_semua.sql.';
       } else {
         profil = data.profil;
         faktur = data.faktur;
@@ -216,7 +216,7 @@ class AppState extends ChangeNotifier {
       }
     } catch (e) {
       errorPengaturan = 'Profil toko belum bisa dimuat dari Supabase. '
-          'Pastikan supabase/pengaturan.sql sudah dijalankan. ($e)';
+          'Pastikan isi supabase/jalankan_semua.sql sudah dijalankan. ($e)';
       debugPrint(errorPengaturan);
     }
     notifyListeners();
@@ -235,7 +235,7 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       errorPelanggan =
           'Data pelanggan belum bisa dimuat dari Supabase. '
-          'Pastikan supabase/pelanggan.sql sudah dijalankan. ($e)';
+          'Pastikan isi supabase/jalankan_semua.sql sudah dijalankan. ($e)';
       debugPrint(errorPelanggan);
     }
     notifyListeners();
@@ -477,7 +477,7 @@ class AppState extends ChangeNotifier {
     if (lokasi == null) return 'Lokasi GPS wajib untuk check-in. Izinkan akses lokasi lalu coba lagi.';
     if (outlet == null) return null;
     if (!outlet.adaLokasi) {
-      return 'Outlet ${outlet.nama} belum punya titik lokasi. Minta Owner/Admin mengisinya di Data Pelanggan.';
+      return 'Outlet ${outlet.nama} belum punya titik lokasi. Daftarkan titiknya dulu saat berada di outlet.';
     }
     final jarak = jarakMeter(lokasi.lat, lokasi.lng, outlet.lat!, outlet.lng!);
     if (jarak > Kunjungan.radiusOutlet) {

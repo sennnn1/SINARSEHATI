@@ -47,6 +47,9 @@ def main():
         '-- ' + '=' * 76,
         '-- Cek hasil: pastikan ada minimal satu Owner yang aktif.',
         '-- ' + '=' * 76,
+        "-- Supaya API Supabase langsung mengenali kolom & fungsi baru.",
+        "notify pgrst, 'reload schema';",
+        '',
         'select email, role, aktif from public.pengguna order by dibuat_pada;',
         '',
     ]

@@ -184,6 +184,7 @@ class _KontakPageState extends State<KontakPage> {
                                 builder: (_) => KontakFormDialog(supplier: sup, kontak: k),
                               ),
                             ),
+                            if (AuthScope.of(context).bolehUbahBarang)
                             AksiButton(
                               icon: Icons.delete_outline,
                               tooltip: 'Hapus',
@@ -392,8 +393,11 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
     final s = AppScope.read(context);
     final label = widget.supplier ? 'Supplier' : 'Pelanggan';
     final list = widget.supplier ? s.supplier : s.pelanggan;
-    // Titik lokasi outlet hanya diatur Owner/Admin (juga dijaga di database).
+    // Owner/Admin bebas mengatur titik lokasi. Sales (yang datang ke toko) hanya
+    // boleh mengisi titik lewat GPS untuk pelanggan baru / yang titiknya masih
+    // kosong; titik yang sudah ada tidak bisa ia ubah (juga dijaga di database).
     final bolehAturLokasi = AuthScope.read(context).bolehUbahBarang;
+    final bolehIsiGps = bolehAturLokasi || !(widget.kontak?.adaLokasi ?? false);
     return FormDialog(
       title: '${widget.kontak == null ? 'Tambah' : 'Ubah'} $label',
       onSave: () {
@@ -405,8 +409,8 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
           telepon: telepon.text.trim(),
           alamat: alamat.text.trim(),
           daerah: s.rapikanDaerah(daerah),
-          lat: bolehAturLokasi ? titik?.lat : widget.kontak?.lat,
-          lng: bolehAturLokasi ? titik?.lng : widget.kontak?.lng,
+          lat: bolehIsiGps ? titik?.lat : widget.kontak?.lat,
+          lng: bolehIsiGps ? titik?.lng : widget.kontak?.lng,
         );
         s.simpanKontak(widget.supplier, k, kodeLama: widget.kontak?.kode);
         Navigator.pop(context);
@@ -479,7 +483,9 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
                   helperText: bolehAturLokasi
                       ? 'Tempel koordinat / tautan Google Maps, atau pakai lokasi Anda saat berada di outlet. '
                           'Sales hanya bisa check-in dalam radius ${Kunjungan.radiusOutlet.round()} m dari titik ini.'
-                      : 'Hanya Owner/Admin yang bisa mengubah titik lokasi outlet.',
+                      : bolehIsiGps
+                          ? 'Tekan "Pakai lokasi saya sekarang" saat Anda berada di outlet ini.'
+                          : 'Titik sudah terdaftar. Hanya Owner/Admin yang bisa mengubahnya.',
                   helperMaxLines: 3,
                   errorText: errorLokasi,
                   errorMaxLines: 3,
@@ -489,7 +495,7 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
                     ? null
                     : 'Format tidak dikenali. Contoh: 5.54830, 95.32380',
               ),
-              if (bolehAturLokasi)
+              if (bolehIsiGps)
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(

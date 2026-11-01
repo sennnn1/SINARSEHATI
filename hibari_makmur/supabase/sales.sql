@@ -216,7 +216,7 @@ begin
       raise exception 'Outlet % tidak ditemukan.', p_kode_pelanggan;
     end if;
     if p.lat is null or p.lng is null then
-      raise exception 'Outlet % belum punya titik lokasi. Minta Owner/Admin mengisinya di Data Pelanggan.', p.nama;
+      raise exception 'Outlet % belum punya titik lokasi. Daftarkan titiknya dulu saat berada di outlet.', p.nama;
     end if;
     v_jarak := public.jarak_meter(p_lat, p_lng, p.lat, p.lng);
     if v_jarak > 100 then
@@ -236,10 +236,8 @@ begin
     perform pg_advisory_xact_lock(hashtext('nomor_pelanggan'));
     select coalesce(max(substring(kode from 4)::int), 0) + 1 into v_n
     from public.pelanggan where kode ~ '^PLG[0-9]+$';
-    perform set_config('sinar.lokasi_dari_checkin', '1', true);
     insert into public.pelanggan (kode, nama, daerah, lat, lng)
     values ('PLG' || lpad(v_n::text, 3, '0'), trim(p_outlet), coalesce(p_daerah, ''), p_lat, p_lng);
-    perform set_config('sinar.lokasi_dari_checkin', '', true);
     v_outlet := trim(p_outlet);
     v_daerah := coalesce(p_daerah, '');
   end if;

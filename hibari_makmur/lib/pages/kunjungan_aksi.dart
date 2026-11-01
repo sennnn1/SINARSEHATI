@@ -282,7 +282,25 @@ class _CheckInDialogState extends State<CheckInDialog> {
           if (kontak != null)
             ListenableBuilder(
               listenable: gps,
-              builder: (context, _) => _JarakOutlet(outlet: kontak, lokasi: gps.lokasi),
+              builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _JarakOutlet(outlet: kontak, lokasi: gps.lokasi),
+                // Outlet lama tanpa titik: sales yang sedang di sana boleh mendaftarkannya.
+                if (!kontak.adaLokasi && gps.lokasi != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: OutlinedButton.icon(
+                      onPressed: () => setState(() {
+                        kontak
+                          ..lat = gps.lokasi!.lat
+                          ..lng = gps.lokasi!.lng;
+                        s.simpanKontak(false, kontak);
+                        error = null;
+                      }),
+                      icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                      label: const Text('Jadikan lokasi saya titik outlet ini'),
+                    ),
+                  ),
+              ]),
             ),
           const SizedBox(height: 12),
           TextField(
@@ -469,7 +487,7 @@ class _JarakOutlet extends StatelessWidget {
     final String teks;
     final bool aman;
     if (!outlet.adaLokasi) {
-      teks = 'Outlet ini belum punya titik lokasi. Minta Owner/Admin mengisinya di Data Pelanggan.';
+      teks = 'Outlet ini belum punya titik lokasi. Kalau Anda sedang di outlet, daftarkan titiknya.';
       aman = false;
     } else if (lokasi == null) {
       return const SizedBox.shrink();

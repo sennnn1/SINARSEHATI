@@ -120,8 +120,8 @@ String pesanErrorDb(Object e) {
   if (e is PostgrestException) {
     // Fungsi, tabel, atau kolom belum dibuat di Supabase.
     if (const {'PGRST202', 'PGRST204', 'PGRST205', '42P01', '42703'}.contains(e.code)) {
-      return 'Database belum diperbarui. Jalankan (ulang) supabase/transaksi.sql, pengguna.sql, '
-          'lalu satuan_barang.sql di SQL Editor Supabase.';
+      return 'Database belum diperbarui. Jalankan (ulang) isi supabase/jalankan_semua.sql '
+          'di SQL Editor Supabase.';
     }
     return e.message;
   }

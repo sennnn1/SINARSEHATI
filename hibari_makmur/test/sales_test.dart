@@ -460,4 +460,55 @@ void main() {
     expect(field.readOnly, isTrue);
     expect(find.text('Pakai lokasi saya sekarang'), findsNothing);
   });
+
+  testWidgets('Sales menambah pelanggan baru dengan titik dari GPS-nya', (tester) async {
+    final state = await _bukaApp(tester, 'sales@sinarsehati.id');
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Data Pelanggan');
+    await tester.pumpAndSettle();
+    // Sales tidak bisa menghapus pelanggan.
+    expect(find.byTooltip('Hapus'), findsNothing);
+
+    await tester.tap(find.text('Tambah Pelanggan'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Nama Pelanggan'), 'TOKO LAPANGAN');
+    // Sales tidak bisa mengetik koordinat, hanya lewat GPS.
+    final field = tester.widget<TextField>(find.descendant(
+        of: find.widgetWithText(TextFormField, 'Titik lokasi outlet'), matching: find.byType(TextField)));
+    expect(field.readOnly, isTrue);
+    await tester.tap(find.text('Pakai lokasi saya sekarang'));
+    await tester.pumpAndSettle();
+    expect(find.text('5.54830, 95.32380'), findsOneWidget);
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
+
+    final k = state.cariKontak(false, 'TOKO LAPANGAN')!;
+    expect(k.lat, closeTo(5.5483, 0.00001));
+    expect(k.lng, closeTo(95.3238, 0.00001));
+  });
+
+  testWidgets('Sales mendaftarkan titik outlet lama yang belum punya lokasi saat check-in', (tester) async {
+    final state = await _bukaApp(tester, 'sales@sinarsehati.id');
+    await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
+    expect(state.cariKontak(false, 'BANGUN JAYA')!.adaLokasi, isFalse);
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Check-in').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Outlet yang dikunjungi'), 'BANGUN JAYA');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check-in Kunjungan')); // menutup daftar saran
+    await tester.pumpAndSettle();
+    expect(find.textContaining('belum punya titik lokasi'), findsOneWidget);
+
+    await tester.tap(find.text('Jadikan lokasi saya titik outlet ini'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Jarak ke outlet: 0 m'), findsOneWidget);
+    await tester.tap(find.text('Check-in').last);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    expect(state.cariKontak(false, 'BANGUN JAYA')!.lat, 5.5483);
+    expect(state.kunjunganAktif('Rina Lestari')!.outlet, 'BANGUN JAYA');
+  });
 }

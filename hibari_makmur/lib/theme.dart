@@ -49,7 +49,8 @@ ThemeData buildTheme() {
     ),
     scaffoldBackgroundColor: AppColors.bg,
     dividerColor: AppColors.border,
-    splashFactory: InkSparkle.splashFactory,
+    // InkRipple, bukan InkSparkle: InkSparkle memakai shader yang berat di browser.
+    splashFactory: InkRipple.splashFactory,
   );
   return base.copyWith(
     textTheme: base.textTheme.apply(bodyColor: AppColors.text, displayColor: AppColors.text),

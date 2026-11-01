@@ -29,22 +29,21 @@ drop trigger if exists pelanggan_diubah_pada on public.pelanggan;
 create trigger pelanggan_diubah_pada before update on public.pelanggan
   for each row execute function public.set_diubah_pada();
 
--- Titik lokasi outlet hanya boleh diisi / diubah Owner atau Admin (sales tidak
--- bisa memindahkan titik outlet ke tempatnya sendiri). Pengecualian: outlet baru
--- yang didaftarkan sales saat check-in memakai lokasi sales saat itu
--- (lewat fungsi check_in_kunjungan di sales.sql).
+-- Titik lokasi outlet: Sales (yang datang ke toko) boleh MENGISI titik untuk
+-- pelanggan baru atau yang titiknya masih kosong, tetapi titik yang sudah ada
+-- hanya boleh DIUBAH Owner atau Admin (sales tidak bisa memindahkan titik
+-- outlet ke tempatnya sendiri).
 create or replace function public.jaga_lokasi_pelanggan()
 returns trigger
 language plpgsql
 set search_path = public
 as $$
 begin
-  if (tg_op = 'INSERT' and (new.lat is not null or new.lng is not null))
-     or (tg_op = 'UPDATE' and (new.lat is distinct from old.lat or new.lng is distinct from old.lng)) then
-    if coalesce(current_setting('sinar.lokasi_dari_checkin', true), '') <> '1'
-       and coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
-      raise exception 'Hanya Owner atau Admin yang boleh mengatur titik lokasi outlet.';
-    end if;
+  if tg_op = 'UPDATE'
+     and (old.lat is not null or old.lng is not null)
+     and (new.lat is distinct from old.lat or new.lng is distinct from old.lng)
+     and coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
+    raise exception 'Titik lokasi % sudah terdaftar. Hanya Owner atau Admin yang boleh mengubahnya.', old.nama;
   end if;
   return new;
 end $$;

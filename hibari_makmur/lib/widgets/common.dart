@@ -27,10 +27,8 @@ class AppCard extends StatelessWidget {
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFE8ECEA)),
-        boxShadow: const [
-          BoxShadow(color: Color(0x0D0F172A), blurRadius: 16, offset: Offset(0, 4)),
-          BoxShadow(color: Color(0x050F172A), blurRadius: 2, offset: Offset(0, 1)),
-        ],
+        // Satu bayangan tipis: lebih ringan digambar di browser.
+        boxShadow: const [BoxShadow(color: Color(0x0A0F172A), blurRadius: 8, offset: Offset(0, 2))],
       ),
       child: child,
     );

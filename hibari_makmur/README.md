@@ -40,9 +40,13 @@ Dua menu di bagian **SALES**. Sales mencatat pekerjaannya langsung dari aplikasi
 Android), dan Owner/Admin memantau serta memprosesnya.
 
 **Syarat kunjungan sah:**
-- Setiap outlet punya **titik lokasi** yang diisi Owner/Admin di **Data Pelanggan** (kolom
-  *Titik lokasi outlet*: tempel koordinat atau tautan Google Maps, atau tombol *Pakai lokasi saya
-  sekarang* saat berada di outlet). Sales tidak bisa mengubah titik ini (dijaga juga di database).
+- Setiap outlet punya **titik lokasi** di **Data Pelanggan** (kolom *Titik lokasi outlet*).
+  - **Sales** (yang datang ke toko) boleh menambah pelanggan dan **mengisi titiknya lewat GPS**
+    (tombol *Pakai lokasi saya sekarang*) untuk pelanggan baru atau yang titiknya masih kosong.
+    Saat check-in di outlet tanpa titik, ada tombol *Jadikan lokasi saya titik outlet ini*.
+  - **Owner/Admin** juga bisa menempel koordinat atau tautan Google Maps, dan hanya mereka yang
+    boleh **mengubah titik yang sudah ada** (Sales tidak bisa memindahkan titik; dijaga database).
+  - Menghapus pelanggan hanya Owner/Admin.
 - **Check-in hanya bisa dalam radius 100 m** dari titik outlet, dan **lokasi GPS wajib**. Di luar
   radius, outlet tanpa titik, atau GPS ditolak = check-in ditolak. Dialog check-in menampilkan
   jarak ke outlet.

@@ -40,22 +40,21 @@ drop trigger if exists pelanggan_diubah_pada on public.pelanggan;
 create trigger pelanggan_diubah_pada before update on public.pelanggan
   for each row execute function public.set_diubah_pada();
 
--- Titik lokasi outlet hanya boleh diisi / diubah Owner atau Admin (sales tidak
--- bisa memindahkan titik outlet ke tempatnya sendiri). Pengecualian: outlet baru
--- yang didaftarkan sales saat check-in memakai lokasi sales saat itu
--- (lewat fungsi check_in_kunjungan di sales.sql).
+-- Titik lokasi outlet: Sales (yang datang ke toko) boleh MENGISI titik untuk
+-- pelanggan baru atau yang titiknya masih kosong, tetapi titik yang sudah ada
+-- hanya boleh DIUBAH Owner atau Admin (sales tidak bisa memindahkan titik
+-- outlet ke tempatnya sendiri).
 create or replace function public.jaga_lokasi_pelanggan()
 returns trigger
 language plpgsql
 set search_path = public
 as $$
 begin
-  if (tg_op = 'INSERT' and (new.lat is not null or new.lng is not null))
-     or (tg_op = 'UPDATE' and (new.lat is distinct from old.lat or new.lng is distinct from old.lng)) then
-    if coalesce(current_setting('sinar.lokasi_dari_checkin', true), '') <> '1'
-       and coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
-      raise exception 'Hanya Owner atau Admin yang boleh mengatur titik lokasi outlet.';
-    end if;
+  if tg_op = 'UPDATE'
+     and (old.lat is not null or old.lng is not null)
+     and (new.lat is distinct from old.lat or new.lng is distinct from old.lng)
+     and coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
+    raise exception 'Titik lokasi % sudah terdaftar. Hanya Owner atau Admin yang boleh mengubahnya.', old.nama;
   end if;
   return new;
 end $$;
@@ -969,7 +968,7 @@ begin
       raise exception 'Outlet % tidak ditemukan.', p_kode_pelanggan;
     end if;
     if p.lat is null or p.lng is null then
-      raise exception 'Outlet % belum punya titik lokasi. Minta Owner/Admin mengisinya di Data Pelanggan.', p.nama;
+      raise exception 'Outlet % belum punya titik lokasi. Daftarkan titiknya dulu saat berada di outlet.', p.nama;
     end if;
     v_jarak := public.jarak_meter(p_lat, p_lng, p.lat, p.lng);
     if v_jarak > 100 then
@@ -989,10 +988,8 @@ begin
     perform pg_advisory_xact_lock(hashtext('nomor_pelanggan'));
     select coalesce(max(substring(kode from 4)::int), 0) + 1 into v_n
     from public.pelanggan where kode ~ '^PLG[0-9]+$';
-    perform set_config('sinar.lokasi_dari_checkin', '1', true);
     insert into public.pelanggan (kode, nama, daerah, lat, lng)
     values ('PLG' || lpad(v_n::text, 3, '0'), trim(p_outlet), coalesce(p_daerah, ''), p_lat, p_lng);
-    perform set_config('sinar.lokasi_dari_checkin', '', true);
     v_outlet := trim(p_outlet);
     v_daerah := coalesce(p_daerah, '');
   end if;
@@ -1173,4 +1170,7 @@ grant execute on function public.simpan_pesanan_sales(text, text, text, text, js
 -- ============================================================================
 -- Cek hasil: pastikan ada minimal satu Owner yang aktif.
 -- ============================================================================
+-- Supaya API Supabase langsung mengenali kolom & fungsi baru.
+notify pgrst, 'reload schema';
+
 select email, role, aktif from public.pengguna order by dibuat_pada;
