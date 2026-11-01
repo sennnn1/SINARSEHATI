@@ -1,3 +1,5 @@
+import 'dart:math';
+
 class Barang {
   Barang({
     required this.kode,
@@ -292,4 +294,134 @@ class PengaturanFaktur {
   List<String> labelLembar;
 
   bool get struk => ukuran.startsWith('Struk');
+}
+
+/// Satu catatan aktivitas sales selama kunjungan, mis. "Menawarkan produk baru".
+class AktivitasKunjungan {
+  AktivitasKunjungan({required this.waktu, required this.keterangan});
+
+  final DateTime waktu;
+  final String keterangan;
+}
+
+/// Kunjungan sales ke outlet dari aplikasi Android: check-in & check-out
+/// merekam waktu dan koordinat GPS sebagai bukti kehadiran.
+class Kunjungan {
+  Kunjungan({
+    required this.kode,
+    required this.sales,
+    required this.outlet,
+    required this.checkIn,
+    this.checkOut,
+    this.latIn,
+    this.lngIn,
+    this.latOut,
+    this.lngOut,
+    this.daerah = '',
+    this.catatan = '',
+    this.aktivitas = const [],
+  });
+
+  final String kode;
+
+  /// Nama sales dan nama outlet (pelanggan) yang dikunjungi.
+  final String sales;
+  final String outlet;
+  final String daerah;
+  final DateTime checkIn;
+  final DateTime? checkOut;
+  final double? latIn, lngIn, latOut, lngOut;
+  final String catatan;
+  final List<AktivitasKunjungan> aktivitas;
+
+  /// Kunjungan yang lebih singkat dari ini dicurigai (bukan kunjungan sungguhan).
+  static const durasiMinimum = Duration(minutes: 5);
+
+  /// Jarak check-out dari titik check-in yang dianggap janggal (meter).
+  static const jarakMaksimum = 200.0;
+
+  /// Kunjungan yang belum check-out lebih dari ini dianggap lupa check-out.
+  static const batasBerlangsung = Duration(hours: 8);
+
+  bool get berlangsung => checkOut == null;
+  Duration? get durasi => checkOut?.difference(checkIn);
+  bool get adaGps => latIn != null && lngIn != null;
+
+  /// Jarak antara titik check-in dan check-out dalam meter (null kalau tidak ada GPS).
+  double? get jarakKeluarMasuk {
+    if (!adaGps || latOut == null || lngOut == null) return null;
+    const r = 6371000.0;
+    double rad(double d) => d * pi / 180;
+    final dLat = rad(latOut! - latIn!);
+    final dLng = rad(lngOut! - lngIn!);
+    final a = pow(sin(dLat / 2), 2) + cos(rad(latIn!)) * cos(rad(latOut!)) * pow(sin(dLng / 2), 2);
+    return 2 * r * asin(sqrt(a));
+  }
+
+  /// Hal yang perlu dicek owner/admin untuk mencegah kunjungan fiktif.
+  List<String> get peringatan {
+    final hasil = <String>[];
+    if (!adaGps) hasil.add('Tidak ada data GPS saat check-in');
+    final d = durasi;
+    if (d != null && d < durasiMinimum) hasil.add('Durasi kunjungan sangat singkat (${d.inMinutes} menit)');
+    final j = jarakKeluarMasuk;
+    if (j != null && j > jarakMaksimum) {
+      hasil.add('Lokasi check-out ${j.round()} m dari lokasi check-in');
+    }
+    if (d == null && DateTime.now().difference(checkIn) > batasBerlangsung) {
+      hasil.add('Belum check-out lebih dari 8 jam');
+    }
+    return hasil;
+  }
+
+  /// Berlangsung / Selesai / Perlu Dicek (ada peringatan).
+  String get status => peringatan.isNotEmpty ? 'Perlu Dicek' : (berlangsung ? 'Berlangsung' : 'Selesai');
+
+  /// Tautan Google Maps ke titik check-in (null kalau tidak ada GPS).
+  String? get tautanPeta => adaGps ? 'https://www.google.com/maps?q=$latIn,$lngIn' : null;
+}
+
+/// Pesanan dari sales (taking order) yang diteruskan ke admin untuk diproses
+/// menjadi penjualan.
+class PesananSales {
+  PesananSales({
+    required this.kode,
+    required this.tanggal,
+    required this.sales,
+    required this.outlet,
+    required this.items,
+    this.status = 'Baru',
+    this.catatan = '',
+    this.daerah = '',
+    this.diskon = 0,
+    this.kodeKunjungan,
+    this.kodePenjualan,
+    this.diprosesOleh,
+  });
+
+  static const statusList = ['Baru', 'Diproses', 'Dibatalkan'];
+
+  final String kode;
+  final DateTime tanggal;
+  final String sales;
+  final String outlet;
+  final String daerah;
+  final List<ItemTransaksi> items;
+
+  /// Baru -> Diproses (sudah jadi penjualan [kodePenjualan]) atau Dibatalkan.
+  String status;
+  final String catatan;
+
+  /// Potongan seluruh pesanan dalam rupiah (di luar diskon per barang).
+  final double diskon;
+
+  /// Kunjungan tempat pesanan diambil (kosong kalau pesanan di luar kunjungan).
+  final String? kodeKunjungan;
+  String? kodePenjualan;
+  String? diprosesOleh;
+
+  bool get baru => status == 'Baru';
+  double get subtotal => items.fold(0, (s, i) => s + i.subtotal);
+  double get total => subtotal - diskon < 0 ? 0 : subtotal - diskon;
+  int get jumlahQty => items.fold(0, (s, i) => s + i.qtyDasar);
 }

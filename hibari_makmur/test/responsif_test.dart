@@ -158,6 +158,24 @@ void main() {
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pumpAndSettle();
         }
+
+        // Detail pesanan & kunjungan sales, serta dialog proses pesanan
+        for (final (menu, tooltip) in [
+          ('Pesanan Sales', 'Detail Pesanan'),
+          ('Pesanan Sales', 'Proses jadi Penjualan'),
+          ('Kunjungan Sales', 'Detail Kunjungan'),
+        ]) {
+          nav.buka(menu);
+          await tester.pumpAndSettle();
+          _lokasi = '$tooltip ($menu)';
+          final tombol = find.byTooltip(tooltip);
+          if (tombol.evaluate().isNotEmpty) {
+            await tester.ensureVisible(tombol.first);
+            await tester.tap(tombol.first, warnIfMissed: false);
+            await tester.pumpAndSettle();
+            await tutupDialog();
+          }
+        }
       });
 
       expect(error, isEmpty, reason: error.join('\n'));

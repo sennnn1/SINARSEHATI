@@ -40,6 +40,9 @@ double parseAngka(String s) =>
 
 String _dua(int n) => n.toString().padLeft(2, '0');
 
+/// 09.05
+String jam(DateTime d) => '${_dua(d.hour)}.${_dua(d.minute)}';
+
 /// 11-10-2026
 String tgl(DateTime d) => '${_dua(d.day)}-${_dua(d.month)}-${d.year}';
 

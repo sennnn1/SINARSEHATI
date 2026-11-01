@@ -6,6 +6,7 @@ import '../models/models.dart';
 import 'barang_repo.dart';
 import 'kontak_repo.dart';
 import 'pengguna_repo.dart';
+import 'sales_repo.dart';
 import 'transaksi_repo.dart';
 import '../utils/format.dart';
 
@@ -48,6 +49,8 @@ class AppState extends ChangeNotifier {
   final List<Transaksi> pembelian = [];
   final List<Pengguna> pengguna = [];
   final List<MutasiStok> mutasi = [];
+  final List<Kunjungan> kunjungan = [];
+  final List<PesananSales> pesananSales = [];
   final List<Biaya> biaya = [];
   ProfilToko profil = ProfilToko(nama: '', alamat: '', telepon: '', email: '');
   PengaturanFaktur faktur = PengaturanFaktur();
@@ -57,6 +60,10 @@ class AppState extends ChangeNotifier {
   KontakRepo? pelangganRepo;
   TransaksiRepo? transaksiRepo;
   PenggunaRepo? penggunaRepo;
+  SalesRepo? salesRepo;
+
+  /// Pesan error saat memuat kunjungan & pesanan sales (mis. sales.sql belum dijalankan).
+  String? errorSales;
 
   /// Pesan error saat memuat daftar pengguna (mis. pengguna.sql belum dijalankan).
   String? errorPengguna;
@@ -79,7 +86,29 @@ class AppState extends ChangeNotifier {
         muatPelangganDariSupabase(),
         muatTransaksiDariSupabase(),
         muatPenggunaDariSupabase(),
+        muatSalesDariSupabase(),
       ]);
+
+  /// Mengganti kunjungan dan pesanan sales dengan isi Supabase.
+  Future<void> muatSalesDariSupabase() async {
+    final r = salesRepo;
+    if (r == null) return;
+    try {
+      final k = await r.semuaKunjungan();
+      final p = await r.semuaPesanan();
+      kunjungan
+        ..clear()
+        ..addAll(k);
+      pesananSales
+        ..clear()
+        ..addAll(p);
+      errorSales = null;
+    } catch (e) {
+      errorSales = 'Data kunjungan & pesanan sales belum bisa dimuat. ${pesanErrorSales(e)}';
+      debugPrint(errorSales);
+    }
+    notifyListeners();
+  }
 
   /// Mengganti daftar pengguna dengan isi tabel `pengguna` di Supabase.
   /// Owner mendapat semua akun; role lain hanya melihat akunnya sendiri.
@@ -377,6 +406,84 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  // ------------------------------------------------------- Pesanan sales
+  /// Memproses pesanan sales menjadi transaksi penjualan (stok berkurang).
+  /// Mengembalikan pesan error, atau null kalau berhasil.
+  Future<String?> prosesPesanan(PesananSales p, {required String statusBayar, required String oleh}) async {
+    if (!p.baru) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
+    final r = salesRepo;
+    // Pesanan "diambil" dulu supaya admin lain tidak memprosesnya bersamaan.
+    if (r != null) {
+      try {
+        if (!await r.klaimPesanan(p.kode, oleh)) {
+          return 'Pesanan ${p.kode} sudah diproses atau dibatalkan pengguna lain. Muat ulang halaman.';
+        }
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+    }
+    final t = Transaksi(
+      kode: kodePenjualanBaru,
+      tanggal: DateUtils.dateOnly(DateTime.now()),
+      pihak: p.outlet,
+      status: statusBayar,
+      daerah: p.daerah,
+      diskon: p.diskon,
+      catatan: 'Dari pesanan ${p.kode} (sales ${p.sales})${p.catatan.isEmpty ? '' : '. ${p.catatan}'}',
+      items: [
+        for (final i in p.items)
+          ItemTransaksi(
+            kodeBarang: i.kodeBarang,
+            namaBarang: i.namaBarang,
+            satuan: i.satuan,
+            qty: i.qty,
+            harga: i.harga,
+            diskon: i.diskon,
+            isi: i.isi,
+            satuanDasar: i.satuanDasar,
+          ),
+      ],
+    );
+    final err = await tambahPenjualan(t);
+    if (err != null) {
+      if (r != null) {
+        try {
+          await r.kembalikanKeBaru(p.kode);
+        } catch (e) {
+          debugPrint('Gagal mengembalikan status pesanan ${p.kode}: $e');
+        }
+      }
+      return err;
+    }
+    p
+      ..status = 'Diproses'
+      ..kodePenjualan = t.kode
+      ..diprosesOleh = oleh;
+    if (r != null) _tangkapError(r.isiKodePenjualan(p.kode, t.kode));
+    notifyListeners();
+    return null;
+  }
+
+  /// Membatalkan pesanan sales yang masih baru (stok tidak berubah).
+  Future<String?> batalkanPesanan(PesananSales p, {required String oleh}) async {
+    if (!p.baru) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        if (!await r.batalkanPesanan(p.kode, oleh)) {
+          return 'Pesanan ${p.kode} sudah diproses atau dibatalkan pengguna lain. Muat ulang halaman.';
+        }
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+    }
+    p
+      ..status = 'Dibatalkan'
+      ..diprosesOleh = oleh;
+    notifyListeners();
+    return null;
+  }
+
   void ubahStatus(Transaksi t, String status) {
     t.status = status;
     final r = transaksiRepo;
@@ -414,6 +521,7 @@ class AppState extends ChangeNotifier {
   String get kodeBarangBaru => _kodeBerikut('BRG', barang.map((e) => e.kode), 4);
   String get kodePenjualanBaru => _kodeBerikut('PJ', penjualan.map((e) => e.kode), 5);
   String get kodePembelianBaru => _kodeBerikut('PB', pembelian.map((e) => e.kode), 5);
+  String get kodePesananBaru => _kodeBerikut('PS', pesananSales.map((e) => e.kode), 5);
   String kodeKontakBaru(bool isSupplier) => isSupplier
       ? _kodeBerikut('SUP', supplier.map((e) => e.kode), 3)
       : _kodeBerikut('PLG', pelanggan.map((e) => e.kode), 3);
@@ -628,9 +736,133 @@ class AppState extends ChangeNotifier {
     pembelian.clear();
     biaya.clear();
     mutasi.clear();
+    _muatSalesContoh();
     notifyListeners();
     // Saat memakai Supabase, barang, pelanggan & transaksi tetap diambil dari database.
     if (repo != null) muatDariSupabase();
+  }
+
+  /// Kunjungan & pesanan sales contoh untuk mode demo (tanggal relatif terhadap hari ini).
+  void _muatSalesContoh() {
+    final skrg = DateTime.now();
+    DateTime hariLalu(int hari, int jam, [int menit = 0]) =>
+        DateTime(skrg.year, skrg.month, skrg.day - hari, jam, menit);
+    AktivitasKunjungan akt(DateTime mulai, int menit, String ket) =>
+        AktivitasKunjungan(waktu: mulai.add(Duration(minutes: menit)), keterangan: ket);
+
+    final k1 = hariLalu(3, 9);
+    final k2 = hariLalu(2, 10);
+    final k3 = hariLalu(1, 13);
+    kunjungan
+      ..clear()
+      ..addAll([
+        Kunjungan(
+          kode: 'KJ00001',
+          sales: 'Rina Lestari',
+          outlet: 'TOKO MAJU',
+          daerah: 'Banda Aceh',
+          checkIn: k1,
+          checkOut: k1.add(const Duration(minutes: 42)),
+          latIn: 5.5483,
+          lngIn: 95.3238,
+          latOut: 5.5484,
+          lngOut: 95.3239,
+          catatan: 'Stok batu grinda hampir habis, minta penawaran.',
+          aktivitas: [
+            akt(k1, 5, 'Cek stok di rak outlet'),
+            akt(k1, 15, 'Menawarkan produk baru'),
+            akt(k1, 35, 'Mengambil pesanan PS00001'),
+          ],
+        ),
+        Kunjungan(
+          kode: 'KJ00002',
+          sales: 'Rina Lestari',
+          outlet: 'KO FENDY',
+          daerah: 'Binjai',
+          checkIn: k2,
+          checkOut: k2.add(const Duration(minutes: 3)),
+          latIn: 3.6001,
+          lngIn: 98.4854,
+          latOut: 3.6001,
+          lngOut: 98.4854,
+          aktivitas: [akt(k2, 1, 'Bertemu pemilik outlet')],
+        ),
+        Kunjungan(
+          kode: 'KJ00003',
+          sales: 'Rina Lestari',
+          outlet: 'TOKO MAJU',
+          daerah: 'Banda Aceh',
+          checkIn: k3,
+          checkOut: k3.add(const Duration(hours: 1, minutes: 15)),
+          latIn: 5.5560,
+          lngIn: 95.3170,
+          latOut: 5.5700,
+          lngOut: 95.3300,
+          catatan: 'Check-out dari lokasi yang berbeda.',
+          aktivitas: [akt(k3, 10, 'Menagih pembayaran'), akt(k3, 50, 'Mengambil pesanan PS00002')],
+        ),
+        Kunjungan(
+          kode: 'KJ00004',
+          sales: 'Rina Lestari',
+          outlet: 'TOKO MAJU',
+          daerah: 'Banda Aceh',
+          checkIn: skrg.subtract(const Duration(minutes: 25)),
+          latIn: 5.5483,
+          lngIn: 95.3238,
+          aktivitas: [
+            AktivitasKunjungan(waktu: skrg.subtract(const Duration(minutes: 23)), keterangan: 'Cek stok di rak outlet'),
+          ],
+        ),
+      ]);
+
+    ItemTransaksi item(String kode, int qty, {String? satuan, int isi = 1, double diskon = 0}) {
+      final b = cariBarang(kode)!;
+      return ItemTransaksi(
+        kodeBarang: b.kode,
+        namaBarang: b.nama,
+        satuan: satuan ?? b.satuan,
+        qty: qty,
+        harga: b.hargaJual * isi,
+        diskon: diskon,
+        isi: isi,
+        satuanDasar: b.satuan,
+      );
+    }
+
+    pesananSales
+      ..clear()
+      ..addAll([
+        PesananSales(
+          kode: 'PS00001',
+          tanggal: hariLalu(3, 9, 35),
+          sales: 'Rina Lestari',
+          outlet: 'TOKO MAJU',
+          daerah: 'Banda Aceh',
+          kodeKunjungan: 'KJ00001',
+          catatan: 'Kirim besok pagi.',
+          items: [item('BRG0003', 10), item('BRG0021', 20), item('BRG0050', 3)],
+        ),
+        PesananSales(
+          kode: 'PS00002',
+          tanggal: hariLalu(1, 13, 50),
+          sales: 'Rina Lestari',
+          outlet: 'TOKO MAJU',
+          daerah: 'Banda Aceh',
+          kodeKunjungan: 'KJ00003',
+          diskon: 5000,
+          items: [item('BRG0099', 1, satuan: 'Dus', isi: 5, diskon: 5), item('BRG0098', 20)],
+        ),
+        PesananSales(
+          kode: 'PS00003',
+          tanggal: hariLalu(2, 11),
+          sales: 'Rina Lestari',
+          outlet: 'KO FENDY',
+          daerah: 'Binjai',
+          status: 'Dibatalkan',
+          catatan: 'Dibatalkan: outlet belum jadi pesan.',
+          items: [item('BRG0052', 2)],
+        ),
+      ]);
   }
 
   Barang _b(String kode, String nama, String kat, String sat, int stok, int min, double beli, double jual) => Barang(

@@ -7,10 +7,12 @@ import 'data/app_state.dart';
 import 'pages/dashboard_page.dart';
 import 'pages/data_barang_page.dart';
 import 'pages/kontak_page.dart';
+import 'pages/kunjungan_sales_page.dart';
 import 'pages/laba_kotor_page.dart';
 import 'pages/laporan_pages.dart';
 import 'pages/pengaturan_page.dart';
 import 'pages/pengguna_page.dart';
+import 'pages/pesanan_sales_page.dart';
 import 'pages/stok_barang_page.dart';
 import 'pages/transaksi_page.dart';
 import 'theme.dart';
@@ -45,6 +47,9 @@ final menus = <MenuEntry>[
   MenuEntry('Penjualan', Icons.shopping_cart_checkout, () => const TransaksiPage(penjualan: true),
       roles: _adminSales),
   MenuEntry('Stok Barang', Icons.inventory_2_outlined, () => const StokBarangPage(), roles: _adminSales),
+  MenuEntry('Pesanan Sales', Icons.assignment_outlined, () => const PesananSalesPage(),
+      section: 'SALES', roles: _admin),
+  MenuEntry('Kunjungan Sales', Icons.pin_drop_outlined, () => const KunjunganSalesPage(), roles: _admin),
   MenuEntry('Laporan Periodik', Icons.bar_chart_rounded, () => const LaporanPeriodikPage(),
       section: 'LAPORAN'),
   MenuEntry('Laporan Pembelian', Icons.description_outlined,

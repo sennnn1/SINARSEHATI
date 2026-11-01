@@ -28,12 +28,32 @@ Semua memakai password `admin123`:
 
 Hak akses tiap role:
 - **Owner**: semua menu, termasuk Laporan Periodik, Laba Kotor, dan Pengguna.
-- **Admin**: Home, Pembelian, Penjualan, Stok Barang, Laporan Pembelian/Penjualan/Stok,
-  Data Barang, Supplier, Pelanggan, Pengaturan.
+- **Admin**: Home, Pembelian, Penjualan, Stok Barang, Pesanan Sales, Kunjungan Sales,
+  Laporan Pembelian/Penjualan/Stok, Data Barang, Supplier, Pelanggan, Pengaturan.
 - **Sales**: Home, Penjualan, Stok Barang, Laporan Penjualan, Data Pelanggan.
   Stok Barang untuk Sales hanya **lihat saja** (tanpa Tambah Barang, Sesuaikan, atau ubah
   barang), dan di form penjualan harga terkunci ke harga jual dari data barang. Sales tetap
   boleh memberi diskon.
+
+## Pesanan & kunjungan sales
+Dua menu di bagian **SALES** (khusus Owner dan Admin) untuk memantau pekerjaan sales di lapangan.
+Data kunjungan dan pesanan masuk dari aplikasi Android sales; website membacanya.
+- **Kunjungan Sales**: daftar check-in / check-out sales beserta durasi dan lokasi GPS, filter
+  periode/sales/status, rekap per sales, dan unduh Excel. Detail kunjungan menampilkan koordinat,
+  aktivitas selama kunjungan, dan tombol **Salin Tautan Peta** (Google Maps).
+  Kunjungan otomatis ditandai **Perlu Dicek** kalau durasinya kurang dari 5 menit, check-out
+  lebih dari 200 m dari titik check-in, tidak ada data GPS, atau belum check-out lebih dari
+  8 jam (untuk mencegah kunjungan fiktif).
+- **Pesanan Sales**: daftar pesanan dari sales (status Baru, Diproses, Dibatalkan). Detail pesanan
+  menampilkan barang, harga, diskon, dan kecukupan stok. **Proses jadi Penjualan** membuat
+  transaksi penjualan (stok berkurang, nomor faktur baru) dan mencatat nomor penjualannya di
+  pesanan; pesanan yang stoknya kurang tidak bisa diproses. **Batalkan Pesanan** tidak mengubah
+  stok. Dua admin tidak bisa memproses pesanan yang sama (pesanan "diambil" dulu di database).
+- Mode demo berisi contoh 4 kunjungan dan 3 pesanan. Dengan Supabase, jalankan
+  `supabase/sales.sql`; untuk mencoba sebelum aplikasi Android jadi, jalankan juga
+  `supabase/sales_contoh.sql` (data contoh, bisa dihapus). Check-in dan form pesanan di aplikasi
+  Android sales belum dibuat; tabelnya sudah menyiapkan hak akses agar Sales hanya menambah
+  dan melihat datanya sendiri.
 
 ## Satuan, Kotak & Dus
 - Setiap barang punya **satuan dasar** (Bh, Lusin, Pasang, Batang, ...). Stok, harga beli, dan
@@ -132,7 +152,8 @@ dibatasi per role; pembatasan menu masih di sisi aplikasi.
 **Setelah update diskon, hak akses Sales, dan satuan Kotak/Dus**, jalankan di SQL Editor
 dengan urutan: `supabase/transaksi.sql`, `supabase/pengguna.sql`, lalu `supabase/satuan_barang.sql`
 (mengisi satuan Bh/Lusin dan isi Kotak/Dus untuk barang yang sudah ada; barang yang satuannya
-sudah diubah di aplikasi tidak disentuh).
+sudah diubah di aplikasi tidak disentuh). Untuk menu Pesanan Sales dan Kunjungan Sales,
+jalankan lagi `supabase/sales.sql` (setelah ketiganya).
 
 ## Struktur
 - `lib/main.dart` — entry point, memilih mode demo / Supabase, `AuthGate`

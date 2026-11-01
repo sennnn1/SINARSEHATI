@@ -1,0 +1,363 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../data/app_state.dart';
+import '../models/models.dart';
+import '../theme.dart';
+import '../utils/format.dart';
+import '../widgets/common.dart';
+
+/// "1 j 15 m" / "42 menit" / "-" (belum check-out).
+String teksDurasi(Duration? d) {
+  if (d == null) return '-';
+  if (d.inHours > 0) return '${d.inHours} j ${d.inMinutes % 60} m';
+  return '${d.inMinutes} menit';
+}
+
+String _koordinat(double? lat, double? lng) =>
+    lat == null || lng == null ? '-' : '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}';
+
+/// Pemantauan Kunjungan Salesman: owner & admin melihat check-in / check-out,
+/// durasi, lokasi GPS, dan aktivitas sales di outlet, lengkap dengan tanda
+/// kunjungan yang perlu dicek (durasi terlalu singkat, lokasi janggal, dll.).
+class KunjunganSalesPage extends StatefulWidget {
+  const KunjunganSalesPage({super.key});
+
+  @override
+  State<KunjunganSalesPage> createState() => _KunjunganSalesPageState();
+}
+
+class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
+  static const semuaSales = 'Semua Sales';
+
+  late DateTimeRange rentang = () {
+    final hariIni = DateUtils.dateOnly(DateTime.now());
+    return DateTimeRange(start: hariIni.subtract(const Duration(days: 29)), end: hariIni);
+  }();
+  String sales = semuaSales;
+  String status = 'Semua';
+  String cari = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final daftarSales = {for (final k in s.kunjungan) k.sales}.toList()..sort();
+    if (sales != semuaSales && !daftarSales.contains(sales)) sales = semuaSales;
+    final q = cari.toLowerCase();
+    final data = s.kunjungan
+        .where((k) =>
+            dalamRentang(k.checkIn, rentang) &&
+            (sales == semuaSales || k.sales == sales) &&
+            (status == 'Semua' || k.status == status) &&
+            (q.isEmpty ||
+                k.outlet.toLowerCase().contains(q) ||
+                k.sales.toLowerCase().contains(q) ||
+                k.kode.toLowerCase().contains(q)))
+        .toList()
+      ..sort((a, b) => b.checkIn.compareTo(a.checkIn));
+
+    final selesai = data.where((k) => k.durasi != null).toList();
+    final rata = selesai.isEmpty
+        ? null
+        : Duration(minutes: (selesai.fold<int>(0, (a, k) => a + k.durasi!.inMinutes) / selesai.length).round());
+    final perluCek = data.where((k) => k.peringatan.isNotEmpty).length;
+    final salesAktif = {for (final k in data) k.sales}.length;
+
+    // Rekap per sales untuk periode & filter terpilih.
+    final rekap = <String, List<Kunjungan>>{};
+    for (final k in data) {
+      rekap.putIfAbsent(k.sales, () => []).add(k);
+    }
+    final rekapList = rekap.entries.toList()..sort((a, b) => b.value.length.compareTo(a.value.length));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PageHeader(
+          title: 'Kunjungan Sales',
+          subtitle: 'Pantau kehadiran, durasi, lokasi GPS, dan aktivitas sales di outlet',
+          actions: [
+            UnduhExcelButton(
+              onPressed: () => unduhExcel(
+                context,
+                namaFile: 'Kunjungan Sales ${tgl(rentang.start)} sd ${tgl(rentang.end)}',
+                judul: 'Kunjungan Sales',
+                subjudul: 'Periode ${tglBulan(rentang.start)} – ${tglBulan(rentang.end)}'
+                    '${sales == semuaSales ? '' : ' · Sales $sales'}',
+                header: [
+                  'Tanggal', 'Kode', 'Sales', 'Outlet', 'Daerah', 'Check-in', 'Check-out', //
+                  'Durasi (menit)', 'Koordinat Check-in', 'Status', 'Catatan Pengecekan',
+                ],
+                rows: [
+                  for (final k in data)
+                    [
+                      tgl(k.checkIn),
+                      k.kode,
+                      k.sales,
+                      k.outlet,
+                      k.daerah,
+                      jam(k.checkIn),
+                      k.checkOut == null ? '-' : jam(k.checkOut!),
+                      k.durasi?.inMinutes ?? 0,
+                      _koordinat(k.latIn, k.lngIn),
+                      k.status,
+                      k.peringatan.join('; '),
+                    ],
+                ],
+                format: const {7: FormatKolom.angka},
+              ),
+            ),
+          ],
+        ),
+        if (s.errorSales != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF2F2),
+              border: Border.all(color: const Color(0xFFFECACA)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(children: [
+              const Icon(Icons.cloud_off_outlined, color: AppColors.red),
+              const SizedBox(width: 10),
+              Expanded(child: Text(s.errorSales!, style: const TextStyle(color: AppColors.red))),
+              TextButton(onPressed: s.muatSalesDariSupabase, child: const Text('Coba lagi')),
+            ]),
+          ),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            RentangTanggalBar(value: rentang, onChanged: (r) => setState(() => rentang = r)),
+            FilterDropdown(
+              width: 190,
+              value: sales,
+              items: [semuaSales, ...daftarSales],
+              onChanged: (v) => setState(() => sales = v),
+            ),
+            FilterDropdown(
+              width: 170,
+              value: status,
+              items: const ['Semua', 'Berlangsung', 'Selesai', 'Perlu Dicek'],
+              onChanged: (v) => setState(() => status = v),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        ResponsiveGrid(children: [
+          StatTile(
+            label: 'Jumlah Kunjungan',
+            value: '${data.length}',
+            icon: Icons.storefront_outlined,
+            color: AppColors.blue,
+          ),
+          StatTile(label: 'Sales Aktif', value: '$salesAktif sales', icon: Icons.badge_outlined),
+          StatTile(
+            label: 'Rata-rata Durasi',
+            value: teksDurasi(rata),
+            icon: Icons.timer_outlined,
+            color: AppColors.brand,
+          ),
+          StatTile(
+            label: 'Perlu Dicek',
+            value: '$perluCek kunjungan',
+            note: perluCek == 0 ? 'Tidak ada yang janggal' : 'Durasi, lokasi, atau GPS janggal',
+            icon: Icons.fact_check_outlined,
+            color: perluCek == 0 ? AppColors.green : AppColors.orange,
+          ),
+        ]),
+        const SizedBox(height: 16),
+        SectionCard(
+          title: 'Daftar Kunjungan',
+          icon: Icons.place_outlined,
+          iconColor: AppColors.blue,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SearchBox(
+                hint: 'Cari kode / sales / outlet',
+                onChanged: (v) => setState(() => cari = v),
+              ),
+              const SizedBox(height: 12),
+              SimpleTable.builder(
+                perPage: 15,
+                emptyText: s.kunjungan.isEmpty
+                    ? 'Belum ada data kunjungan. Data masuk dari aplikasi Android sales (check-in / check-out).'
+                    : 'Tidak ada kunjungan pada periode ini',
+                columns: [
+                  kol('No'),
+                  kol('Tanggal'),
+                  kol('Sales'),
+                  kol('Outlet'),
+                  kol('Masuk'),
+                  kol('Keluar'),
+                  kol('Durasi'),
+                  kol('Status'),
+                  kol('Aksi'),
+                ],
+                jumlah: data.length,
+                baris: (i) {
+                  final k = data[i];
+                  return DataRow(cells: [
+                    sel('${i + 1}'),
+                    sel(tgl(k.checkIn)),
+                    sel(k.sales),
+                    selPanjang(k.outlet, lebar: 220),
+                    sel(jam(k.checkIn)),
+                    sel(k.checkOut == null ? '-' : jam(k.checkOut!)),
+                    sel(teksDurasi(k.durasi)),
+                    DataCell(StatusBadge(k.status)),
+                    DataCell(AksiButton(
+                      icon: Icons.visibility_outlined,
+                      tooltip: 'Detail Kunjungan',
+                      onPressed: () => showDialog(context: context, builder: (_) => DetailKunjunganDialog(k: k)),
+                    )),
+                  ]);
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SectionCard(
+          title: 'Rekap per Sales',
+          icon: Icons.groups_outlined,
+          child: SimpleTable(
+            emptyText: 'Tidak ada kunjungan pada periode ini',
+            columns: [
+              kol('Sales'),
+              kol('Kunjungan', angka: true),
+              kol('Outlet Berbeda', angka: true),
+              kol('Rata-rata Durasi'),
+              kol('Perlu Dicek', angka: true),
+            ],
+            rows: [
+              for (final e in rekapList)
+                DataRow(cells: [
+                  sel(e.key, bold: true),
+                  sel('${e.value.length}'),
+                  sel('${{for (final k in e.value) k.outlet}.length}'),
+                  sel(teksDurasi(_rataDurasi(e.value))),
+                  sel(
+                    '${e.value.where((k) => k.peringatan.isNotEmpty).length}',
+                    color: e.value.any((k) => k.peringatan.isNotEmpty) ? AppColors.orange : null,
+                  ),
+                ]),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  static Duration? _rataDurasi(List<Kunjungan> list) {
+    final selesai = list.where((k) => k.durasi != null).toList();
+    if (selesai.isEmpty) return null;
+    return Duration(minutes: (selesai.fold<int>(0, (a, k) => a + k.durasi!.inMinutes) / selesai.length).round());
+  }
+}
+
+class DetailKunjunganDialog extends StatelessWidget {
+  const DetailKunjunganDialog({super.key, required this.k});
+
+  final Kunjungan k;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget info(String label, Widget nilai) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: 100, child: Text(label, style: const TextStyle(color: AppColors.muted))),
+            Expanded(child: Align(alignment: Alignment.centerLeft, child: nilai)),
+          ]),
+        );
+    final peringatan = k.peringatan;
+    final peta = k.tautanPeta;
+    return AlertDialog(
+      title: Text('Kunjungan ${k.kode}'),
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              info('Sales', Text(k.sales, style: const TextStyle(fontWeight: FontWeight.w600))),
+              info('Outlet', Text(k.daerah.isEmpty ? k.outlet : '${k.outlet} · ${k.daerah}')),
+              info('Tanggal', Text(tglBulan(k.checkIn))),
+              info('Check-in', Text('${jam(k.checkIn)}  (${_koordinat(k.latIn, k.lngIn)})')),
+              info(
+                'Check-out',
+                Text(k.checkOut == null
+                    ? 'Belum check-out'
+                    : '${jam(k.checkOut!)}  (${_koordinat(k.latOut, k.lngOut)})'),
+              ),
+              info('Durasi', Text(teksDurasi(k.durasi))),
+              info('Status', StatusBadge(k.status)),
+              if (peringatan.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF7ED),
+                    border: Border.all(color: const Color(0xFFFED7AA)),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (final p in peringatan)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Icon(Icons.warning_amber_rounded, size: 18, color: Color(0xFFB45309)),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(p, style: const TextStyle(color: Color(0xFF9A3412)))),
+                        ]),
+                      ),
+                  ]),
+                ),
+              ],
+              if (k.catatan.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                info('Catatan', Text(k.catatan)),
+              ],
+              const SizedBox(height: 16),
+              const Text('Aktivitas', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              if (k.aktivitas.isEmpty)
+                const Text('Tidak ada aktivitas tercatat.', style: TextStyle(color: AppColors.muted))
+              else
+                for (final a in k.aktivitas)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Container(
+                        margin: const EdgeInsets.only(top: 5, right: 10),
+                        width: 9,
+                        height: 9,
+                        decoration: const BoxDecoration(color: AppColors.brand, shape: BoxShape.circle),
+                      ),
+                      SizedBox(width: 52, child: Text(jam(a.waktu), style: const TextStyle(color: AppColors.muted))),
+                      Expanded(child: Text(a.keterangan)),
+                    ]),
+                  ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        if (peta != null)
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: peta));
+              if (context.mounted) toast(context, 'Tautan peta disalin. Tempel di browser untuk membukanya.');
+            },
+            icon: const Icon(Icons.map_outlined, size: 18),
+            label: const Text('Salin Tautan Peta'),
+          ),
+        FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
+      ],
+    );
+  }
+}

@@ -173,10 +173,12 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = switch (status) {
-      'Lunas' || 'Aman' || 'Aktif' => (const Color(0xFFD9F5E3), const Color(0xFF167A43)),
+      'Lunas' || 'Aman' || 'Aktif' || 'Selesai' || 'Diproses' => (const Color(0xFFD9F5E3), const Color(0xFF167A43)),
+      'Baru' || 'Berlangsung' => (const Color(0xFFDBEAFE), const Color(0xFF1D4ED8)),
+      'Perlu Dicek' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
       'Piutang' || 'Hutang' => (const Color(0xFFFFF0B8), const Color(0xFF8A6100)),
       'Menipis' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
-      'Habis' => (const Color(0xFFFDE2E2), const Color(0xFFB91C1C)),
+      'Habis' || 'Dibatalkan' => (const Color(0xFFFDE2E2), const Color(0xFFB91C1C)),
       _ => (const Color(0xFFE5E7EB), const Color(0xFF4B5563)),
     };
     return Container(
