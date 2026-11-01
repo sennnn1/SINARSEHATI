@@ -180,31 +180,75 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('Check-in, aktivitas, dan check-out mengubah kunjungan', () async {
+  test('Check-in dalam radius outlet, aktivitas, dan check-out setelah 30 menit', () async {
     final s = AppState();
+    const dekat = Koordinat(5.5486, 95.3240); // sekitar 40 m dari TOKO MAJU
     expect(s.kunjunganAktif('Budi Sales'), isNull);
-    expect(
-        await s.checkIn(
-            sales: 'Budi Sales', outlet: 'TOKO MAJU', daerah: 'Banda Aceh', lokasi: const Koordinat(5.5, 95.3)),
+    expect(await s.checkIn(sales: 'Budi Sales', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
         isNull);
     final k = s.kunjunganAktif('Budi Sales')!;
     expect(k.kode, 'KJ00005');
-    expect(k.adaGps, isTrue);
-    expect(k.berlangsung, isTrue);
+    expect(k.outlet, 'TOKO MAJU');
+    expect(k.daerah, 'Banda Aceh');
+    expect(k.latIn, 5.5486);
 
     // Satu sales hanya boleh punya satu kunjungan berjalan.
-    expect(await s.checkIn(sales: 'Budi Sales', outlet: 'KO FENDY'), contains('belum check-out'));
+    expect(await s.checkIn(sales: 'Budi Sales', outlet: 'KO FENDY', kodePelanggan: 'PLG005', lokasi: dekat),
+        contains('belum check-out'));
 
     expect(await s.tambahAktivitas(k, 'Cek stok'), isNull);
     expect(k.aktivitas.single.keterangan, 'Cek stok');
-    expect(await s.checkOut(k, lokasi: const Koordinat(5.5, 95.3), catatan: 'Pesan 1 dus'), isNull);
-    expect(k.berlangsung, isFalse);
-    expect(k.catatan, 'Pesan 1 dus');
-    expect(k.latOut, 5.5);
 
-    expect(await s.checkOut(k), contains('sudah check-out'));
-    expect(await s.tambahAktivitas(k, 'Terlambat'), contains('sudah check-out'));
-    expect(s.kunjunganAktif('Budi Sales'), isNull);
+    // Belum 30 menit: check-out ditolak.
+    expect(await s.checkOut(k, lokasi: dekat), contains('30 menit'));
+    expect(k.berlangsung, isTrue);
+    expect(k.sisaSebelumCheckOut(), greaterThan(const Duration(minutes: 29)));
+    expect(k.sisaSebelumCheckOut(k.checkIn.add(const Duration(minutes: 31))), Duration.zero);
+
+    // Kunjungan Rina di demo sudah berjalan 45 menit: boleh check-out.
+    final rina = s.kunjunganAktif('Rina Lestari')!;
+    expect(await s.checkOut(rina, lokasi: dekat, catatan: 'Pesan 1 dus'), isNull);
+    expect(rina.berlangsung, isFalse);
+    expect(rina.catatan, 'Pesan 1 dus');
+    expect(rina.latOut, 5.5486);
+    expect(await s.checkOut(rina), contains('sudah check-out'));
+    expect(await s.tambahAktivitas(rina, 'Terlambat'), contains('sudah check-out'));
+  });
+
+  test('Check-in ditolak di luar radius 100 m, tanpa GPS, atau outlet tanpa titik', () async {
+    final s = AppState();
+    // Sekitar 1,6 km dari TOKO MAJU.
+    expect(await s.checkIn(sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001',
+            lokasi: const Koordinat(5.5627, 95.3238)),
+        allOf(contains('radius 100 m'), contains('m dari TOKO MAJU')));
+    expect(await s.checkIn(sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001'), contains('GPS wajib'));
+    // BANGUN JAYA belum punya titik lokasi.
+    expect(await s.checkIn(sales: 'Budi', outlet: 'BANGUN JAYA', kodePelanggan: 'PLG002',
+            lokasi: const Koordinat(3.59, 98.67)),
+        contains('belum punya titik lokasi'));
+    // Nama outlet yang sudah terdaftar tidak boleh didaftarkan ulang sebagai outlet baru.
+    expect(await s.checkIn(sales: 'Budi', outlet: 'toko maju', lokasi: const Koordinat(5.5483, 95.3238)),
+        contains('sudah terdaftar'));
+    expect(s.kunjunganAktif('Budi'), isNull);
+  });
+
+  test('Titik lokasi dibaca dari koordinat atau tautan Google Maps', () {
+    for (final teks in [
+      '5.5483, 95.3238',
+      '5.5483,95.3238',
+      'https://www.google.com/maps/@5.5483,95.3238,17z',
+      'https://maps.google.com/?q=5.5483,95.3238',
+      'https://www.google.com/maps/place/Toko/@5.54,95.32,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d5.5483!4d95.3238',
+    ]) {
+      final k = bacaKoordinat(teks);
+      expect(k, isNotNull, reason: teks);
+      expect(k!.lat, closeTo(5.5483, 0.0001), reason: teks);
+      expect(k.lng, closeTo(95.3238, 0.0001), reason: teks);
+    }
+    expect(bacaKoordinat('Banda Aceh'), isNull);
+    expect(bacaKoordinat('95.5, 200'), isNull);
+    expect(jarakMeter(5.5483, 95.3238, 5.5483, 95.3238), 0);
+    expect(jarakMeter(5.5483, 95.3238, 5.5492, 95.3238), closeTo(100, 1));
   });
 
   test('Pesanan baru disimpan berstatus Baru tanpa mengubah stok', () async {
@@ -274,7 +318,7 @@ void main() {
     expect(find.textContaining('Sedang berkunjung di TOKO BARU'), findsOneWidget);
   });
 
-  testWidgets('Check-in tanpa GPS dibolehkan tetapi ditandai Perlu Dicek', (tester) async {
+  testWidgets('Check-in tanpa GPS ditolak (lokasi wajib)', (tester) async {
     final state = await _bukaApp(tester, 'sales@sinarsehati.id');
     state.ambilLokasi = () async => throw const LokasiGagal('Izin lokasi ditolak.');
     await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
@@ -284,23 +328,50 @@ void main() {
     await tester.tap(find.text('Check-in').first);
     await tester.pumpAndSettle();
     expect(find.text('Izin lokasi ditolak.'), findsOneWidget);
+    // Tidak ada pilihan lanjut tanpa GPS saat check-in.
+    expect(find.byType(Checkbox), findsNothing);
     await tester.enterText(find.widgetWithText(TextField, 'Outlet yang dikunjungi'), 'TOKO MAJU');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Check-in Kunjungan')); // menutup daftar saran, bukan dialog
     await tester.pumpAndSettle();
-
-    // Tanpa memilih "tanpa GPS", check-in ditolak.
     await tester.tap(find.text('Check-in').last);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Lokasi belum didapat'), findsOneWidget);
-    await tester.tap(find.byType(Checkbox));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Check-in').last);
+    expect(find.textContaining('GPS wajib'), findsOneWidget);
+    expect(state.kunjunganAktif('Rina Lestari'), isNull);
+  });
+
+  testWidgets('Check-in di luar radius 100 m ditolak dan jaraknya ditampilkan', (tester) async {
+    final state = await _bukaApp(tester, 'sales@sinarsehati.id');
+    state.ambilLokasi = () async => const Koordinat(5.5627, 95.3238, akurasi: 10); // ±1,6 km
+    await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
     await tester.pumpAndSettle();
 
-    final k = state.kunjunganAktif('Rina Lestari')!;
-    expect(k.adaGps, isFalse);
-    expect(k.peringatan, contains('Tidak ada data GPS saat check-in'));
+    await tester.tap(find.text('Check-in').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Outlet yang dikunjungi'), 'TOKO MAJU');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check-in Kunjungan'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Terlalu jauh'), findsOneWidget);
+    await tester.tap(find.text('Check-in').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('radius 100 m dari outlet'), findsWidgets);
+    expect(state.kunjunganAktif('Rina Lestari'), isNull);
+  });
+
+  testWidgets('Tombol check-out baru aktif setelah 30 menit', (tester) async {
+    final state = await _bukaApp(tester, 'sales@sinarsehati.id');
+    await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
+    await state.checkIn(
+        sales: 'Rina Lestari', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: const Koordinat(5.5483, 95.3238));
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
+    await tester.pumpAndSettle();
+
+    final tombol = find.ancestor(
+        of: find.textContaining('menit lagi'), matching: find.bySubtype<ButtonStyleButton>());
+    expect(find.text('Check-out (30 menit lagi)'), findsOneWidget);
+    expect(tester.widget<ButtonStyleButton>(tombol).onPressed, isNull);
   });
 
   testWidgets('Sales mengambil pesanan atas kunjungan yang berjalan', (tester) async {
@@ -357,5 +428,36 @@ void main() {
     expect(diSidebar('Pesanan Sales'), findsOneWidget);
     expect(diSidebar('Kunjungan Sales'), findsOneWidget);
     expect(diSidebar('Pembelian'), findsNothing);
+  });
+
+  testWidgets('Owner mengisi titik lokasi outlet dari tautan Google Maps', (tester) async {
+    final state = await _bukaApp(tester, DemoAuthService.emailDemo);
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Data Pelanggan');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tambah Pelanggan'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Nama Pelanggan'), 'TOKO BARU');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Titik lokasi outlet'),
+        'https://www.google.com/maps/@5.5501,95.3301,17z');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
+    final k = state.cariKontak(false, 'TOKO BARU')!;
+    expect(k.lat, 5.5501);
+    expect(k.lng, 95.3301);
+  });
+
+  testWidgets('Sales tidak bisa mengubah titik lokasi outlet', (tester) async {
+    await _bukaApp(tester, 'sales@sinarsehati.id');
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Data Pelanggan');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Ubah').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ubah').first);
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.descendant(
+        of: find.widgetWithText(TextFormField, 'Titik lokasi outlet'), matching: find.byType(TextField)));
+    expect(field.readOnly, isTrue);
+    expect(find.text('Pakai lokasi saya sekarang'), findsNothing);
   });
 }

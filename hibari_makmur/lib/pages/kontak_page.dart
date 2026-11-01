@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../auth/auth_service.dart';
+import '../utils/lokasi.dart';
+
 import '../data/app_state.dart';
 import '../models/models.dart';
 import '../theme.dart';
@@ -126,6 +129,7 @@ class _KontakPageState extends State<KontakPage> {
                   kol('Kode'),
                   kol('Nama $label'),
                   kol('Daerah'),
+                  if (!sup) kol('Lokasi'),
                   kol('Telepon'),
                   kol('Alamat'),
                   kol('Belanja ${bulanPendek[now.month - 1]}', angka: true),
@@ -149,6 +153,9 @@ class _KontakPageState extends State<KontakPage> {
                       sel(k.kode),
                       selPanjang(k.nama, lebar: 170),
                       sel(k.daerah.isEmpty ? '-' : k.daerah),
+                      if (!sup)
+                        sel(k.adaLokasi ? 'Ada' : 'Belum',
+                            color: k.adaLokasi ? AppColors.green : AppColors.orange),
                       sel(k.telepon.isEmpty ? '-' : k.telepon),
                       selPanjang(k.alamat.isEmpty ? '-' : k.alamat, lebar: 150),
                       sel(rupiah(bulanIni)),
@@ -338,6 +345,32 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
   late final alamat = TextEditingController(text: widget.kontak?.alamat);
   late String daerah = widget.kontak?.daerah ?? '';
 
+  /// Titik lokasi outlet ("lat, lng" atau tautan Google Maps), khusus pelanggan.
+  late final lokasi = TextEditingController(
+      text: widget.kontak?.adaLokasi ?? false
+          ? Koordinat(widget.kontak!.lat!, widget.kontak!.lng!).teks
+          : '');
+  bool mengambilLokasi = false;
+  String? errorLokasi;
+
+  Future<void> _lokasiSaya() async {
+    final ambil = AppScope.read(context).ambilLokasi;
+    if (ambil == null) return setState(() => errorLokasi = 'GPS tidak tersedia di perangkat ini.');
+    setState(() {
+      mengambilLokasi = true;
+      errorLokasi = null;
+    });
+    try {
+      final l = await ambil();
+      lokasi.text = l.teks;
+    } on LokasiGagal catch (e) {
+      errorLokasi = e.pesan;
+    } catch (e) {
+      errorLokasi = 'Tidak bisa mengambil lokasi: $e';
+    }
+    if (mounted) setState(() => mengambilLokasi = false);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -348,7 +381,7 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
 
   @override
   void dispose() {
-    for (final c in [kode, nama, telepon, alamat]) {
+    for (final c in [kode, nama, telepon, alamat, lokasi]) {
       c.dispose();
     }
     super.dispose();
@@ -359,16 +392,21 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
     final s = AppScope.read(context);
     final label = widget.supplier ? 'Supplier' : 'Pelanggan';
     final list = widget.supplier ? s.supplier : s.pelanggan;
+    // Titik lokasi outlet hanya diatur Owner/Admin (juga dijaga di database).
+    final bolehAturLokasi = AuthScope.read(context).bolehUbahBarang;
     return FormDialog(
       title: '${widget.kontak == null ? 'Tambah' : 'Ubah'} $label',
       onSave: () {
         if (!_form.currentState!.validate()) return;
+        final titik = widget.supplier ? null : bacaKoordinat(lokasi.text);
         final k = Kontak(
           kode: kode.text.trim().toUpperCase(),
           nama: nama.text.trim(),
           telepon: telepon.text.trim(),
           alamat: alamat.text.trim(),
           daerah: s.rapikanDaerah(daerah),
+          lat: bolehAturLokasi ? titik?.lat : widget.kontak?.lat,
+          lng: bolehAturLokasi ? titik?.lng : widget.kontak?.lng,
         );
         s.simpanKontak(widget.supplier, k, kodeLama: widget.kontak?.kode);
         Navigator.pop(context);
@@ -430,6 +468,39 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
               maxLines: 2,
               decoration: const InputDecoration(labelText: 'Alamat'),
             ),
+            if (!widget.supplier) ...[
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: lokasi,
+                readOnly: !bolehAturLokasi,
+                decoration: InputDecoration(
+                  labelText: 'Titik lokasi outlet',
+                  hintText: 'mis. 5.54830, 95.32380',
+                  helperText: bolehAturLokasi
+                      ? 'Tempel koordinat / tautan Google Maps, atau pakai lokasi Anda saat berada di outlet. '
+                          'Sales hanya bisa check-in dalam radius ${Kunjungan.radiusOutlet.round()} m dari titik ini.'
+                      : 'Hanya Owner/Admin yang bisa mengubah titik lokasi outlet.',
+                  helperMaxLines: 3,
+                  errorText: errorLokasi,
+                  errorMaxLines: 3,
+                  prefixIcon: const Icon(Icons.location_on_outlined, size: 20),
+                ),
+                validator: (v) => (v ?? '').trim().isEmpty || bacaKoordinat(v!) != null
+                    ? null
+                    : 'Format tidak dikenali. Contoh: 5.54830, 95.32380',
+              ),
+              if (bolehAturLokasi)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: mengambilLokasi ? null : _lokasiSaya,
+                    icon: mengambilLokasi
+                        ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.my_location, size: 18),
+                    label: const Text('Pakai lokasi saya sekarang'),
+                  ),
+                ),
+            ],
           ],
         ),
       ),

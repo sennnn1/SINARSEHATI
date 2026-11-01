@@ -147,28 +147,52 @@ grant select, update, delete on public.kunjungan, public.kunjungan_aktivitas,
 revoke insert on public.kunjungan, public.kunjungan_aktivitas,
   public.pesanan_sales, public.pesanan_sales_item from authenticated;
 
+-- ------------------------------------------------------------ jarak_meter
+-- Jarak dua titik GPS dalam meter (rumus haversine).
+create or replace function public.jarak_meter(
+  lat1 double precision, lng1 double precision, lat2 double precision, lng2 double precision
+) returns double precision
+language sql
+immutable
+as $$
+  select 2 * 6371000 * asin(sqrt(
+    power(sin(radians(lat2 - lat1) / 2), 2)
+    + cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2)
+  ))
+$$;
+
 -- ------------------------------------------------------ check_in_kunjungan
 -- Sales (atau Owner, untuk uji coba) check-in di outlet. Waktu dari server.
+-- Syarat sah: lokasi GPS wajib, dan sales harus berada dalam radius 100 m dari
+-- titik outlet yang didaftarkan Owner/Admin di Data Pelanggan.
+-- p_kode_pelanggan kosong = outlet baru: didaftarkan ke Data Pelanggan dengan
+-- titik lokasi = lokasi sales saat ini.
 -- Satu orang hanya boleh punya satu kunjungan yang belum check-out.
 -- Mengembalikan nomor kunjungan (KJ00001). Nomor 'KJT..' (data contoh) tidak
 -- ikut dihitung.
+drop function if exists public.check_in_kunjungan(text, text, double precision, double precision, text);
 create or replace function public.check_in_kunjungan(
-  p_outlet  text,
-  p_daerah  text default '',
-  p_lat     double precision default null,
-  p_lng     double precision default null,
-  p_catatan text default ''
+  p_outlet         text,
+  p_daerah         text default '',
+  p_lat            double precision default null,
+  p_lng            double precision default null,
+  p_catatan        text default '',
+  p_kode_pelanggan text default null
 ) returns text
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
-  v_nama  text;
-  v_peran text;
-  v_aktif text;
-  v_n     integer;
-  v_kode  text;
+  v_nama   text;
+  v_peran  text;
+  v_aktif  text;
+  v_n      integer;
+  v_kode   text;
+  v_jarak  double precision;
+  v_outlet text;
+  v_daerah text;
+  p        public.pelanggan;
 begin
   select nama, role into v_nama, v_peran from public.pengguna where id = auth.uid() and aktif;
   if v_peran is null then
@@ -177,13 +201,47 @@ begin
   if v_peran = 'Admin' then
     raise exception 'Check-in kunjungan hanya untuk Sales.';
   end if;
-  if coalesce(trim(p_outlet), '') = '' then
-    raise exception 'Pilih outlet terlebih dahulu.';
+  if p_lat is null or p_lng is null then
+    raise exception 'Lokasi GPS wajib untuk check-in. Izinkan akses lokasi lalu coba lagi.';
   end if;
 
   select kode into v_aktif from public.kunjungan where sales_id = auth.uid() and check_out is null limit 1;
   if v_aktif is not null then
     raise exception 'Anda masih punya kunjungan yang belum check-out (%).', v_aktif;
+  end if;
+
+  if p_kode_pelanggan is not null then
+    select * into p from public.pelanggan where kode = p_kode_pelanggan;
+    if not found then
+      raise exception 'Outlet % tidak ditemukan.', p_kode_pelanggan;
+    end if;
+    if p.lat is null or p.lng is null then
+      raise exception 'Outlet % belum punya titik lokasi. Minta Owner/Admin mengisinya di Data Pelanggan.', p.nama;
+    end if;
+    v_jarak := public.jarak_meter(p_lat, p_lng, p.lat, p.lng);
+    if v_jarak > 100 then
+      raise exception 'Anda berada % m dari %. Check-in hanya bisa dalam radius 100 m dari outlet.',
+        round(v_jarak), p.nama;
+    end if;
+    v_outlet := p.nama;
+    v_daerah := p.daerah;
+  else
+    -- Outlet baru dari lapangan: daftarkan dengan titik lokasi sales saat ini.
+    if coalesce(trim(p_outlet), '') = '' then
+      raise exception 'Pilih outlet terlebih dahulu.';
+    end if;
+    if exists (select 1 from public.pelanggan where lower(nama) = lower(trim(p_outlet))) then
+      raise exception 'Outlet % sudah terdaftar. Pilih dari daftar pelanggan.', trim(p_outlet);
+    end if;
+    perform pg_advisory_xact_lock(hashtext('nomor_pelanggan'));
+    select coalesce(max(substring(kode from 4)::int), 0) + 1 into v_n
+    from public.pelanggan where kode ~ '^PLG[0-9]+$';
+    perform set_config('sinar.lokasi_dari_checkin', '1', true);
+    insert into public.pelanggan (kode, nama, daerah, lat, lng)
+    values ('PLG' || lpad(v_n::text, 3, '0'), trim(p_outlet), coalesce(p_daerah, ''), p_lat, p_lng);
+    perform set_config('sinar.lokasi_dari_checkin', '', true);
+    v_outlet := trim(p_outlet);
+    v_daerah := coalesce(p_daerah, '');
   end if;
 
   perform pg_advisory_xact_lock(hashtext('nomor_kunjungan'));
@@ -192,12 +250,13 @@ begin
   v_kode := 'KJ' || lpad(v_n::text, 5, '0');
 
   insert into public.kunjungan (kode, sales_id, sales_nama, outlet, daerah, check_in, lat_in, lng_in, catatan)
-  values (v_kode, auth.uid(), v_nama, trim(p_outlet), coalesce(p_daerah, ''), now(), p_lat, p_lng,
+  values (v_kode, auth.uid(), v_nama, v_outlet, v_daerah, now(), p_lat, p_lng,
           coalesce(trim(p_catatan), ''));
   return v_kode;
 end $$;
 
 -- ----------------------------------------------------- check_out_kunjungan
+-- Check-out baru bisa minimal 30 menit setelah check-in (syarat kunjungan sah).
 create or replace function public.check_out_kunjungan(
   p_kode    text,
   p_lat     double precision default null,
@@ -208,9 +267,17 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_masuk timestamptz;
 begin
   if public.peran_saya() is null then
     raise exception 'Akun Anda belum aktif.';
+  end if;
+  select check_in into v_masuk from public.kunjungan
+  where kode = p_kode and sales_id = auth.uid() and check_out is null;
+  if v_masuk is not null and now() - v_masuk < interval '30 minutes' then
+    raise exception 'Check-out baru bisa 30 menit setelah check-in (sisa % menit).',
+      ceil(extract(epoch from (v_masuk + interval '30 minutes' - now())) / 60);
   end if;
   update public.kunjungan
   set check_out = now(),
@@ -341,11 +408,11 @@ begin
   return v_kode;
 end $$;
 
-revoke all on function public.check_in_kunjungan(text, text, double precision, double precision, text) from public;
+revoke all on function public.check_in_kunjungan(text, text, double precision, double precision, text, text) from public;
 revoke all on function public.check_out_kunjungan(text, double precision, double precision, text) from public;
 revoke all on function public.tambah_aktivitas_kunjungan(text, text) from public;
 revoke all on function public.simpan_pesanan_sales(text, text, text, text, jsonb, numeric) from public;
-grant execute on function public.check_in_kunjungan(text, text, double precision, double precision, text) to authenticated;
+grant execute on function public.check_in_kunjungan(text, text, double precision, double precision, text, text) to authenticated;
 grant execute on function public.check_out_kunjungan(text, double precision, double precision, text) to authenticated;
 grant execute on function public.tambah_aktivitas_kunjungan(text, text) to authenticated;
 grant execute on function public.simpan_pesanan_sales(text, text, text, text, jsonb, numeric) to authenticated;

@@ -470,34 +470,78 @@ class AppState extends ChangeNotifier {
     return hasil;
   }
 
-  /// Check-in ke [outlet]. Satu sales hanya boleh punya satu kunjungan berjalan.
-  /// Dengan Supabase, waktu dan nomor kunjungan dibuat database.
+  /// Alasan check-in ditolak, atau null kalau boleh: lokasi GPS wajib dan harus
+  /// dalam radius [Kunjungan.radiusOutlet] dari titik outlet terdaftar.
+  /// [outlet] null = outlet baru (titiknya nanti = lokasi sales saat ini).
+  static String? cekLokasiCheckIn(Kontak? outlet, Koordinat? lokasi) {
+    if (lokasi == null) return 'Lokasi GPS wajib untuk check-in. Izinkan akses lokasi lalu coba lagi.';
+    if (outlet == null) return null;
+    if (!outlet.adaLokasi) {
+      return 'Outlet ${outlet.nama} belum punya titik lokasi. Minta Owner/Admin mengisinya di Data Pelanggan.';
+    }
+    final jarak = jarakMeter(lokasi.lat, lokasi.lng, outlet.lat!, outlet.lng!);
+    if (jarak > Kunjungan.radiusOutlet) {
+      return 'Anda berada ${jarak.round()} m dari ${outlet.nama}. '
+          'Check-in hanya bisa dalam radius ${Kunjungan.radiusOutlet.round()} m dari outlet.';
+    }
+    return null;
+  }
+
+  /// Check-in ke outlet terdaftar dengan [kodePelanggan], atau outlet baru
+  /// bernama [outlet] (kodePelanggan null) yang langsung masuk Data Pelanggan
+  /// dengan titik = [lokasi]. Satu sales hanya boleh punya satu kunjungan berjalan.
+  /// Dengan Supabase, waktu, nomor, dan cek jarak dilakukan database.
   Future<String?> checkIn({
     required String sales,
     required String outlet,
+    String? kodePelanggan,
     String daerah = '',
     Koordinat? lokasi,
     String catatan = '',
   }) async {
     final aktif = kunjunganAktif(sales);
     if (aktif != null) return 'Anda masih punya kunjungan yang belum check-out (${aktif.kode}).';
+    final terdaftar = kodePelanggan == null ? null : pelanggan.where((k) => k.kode == kodePelanggan).firstOrNull;
+    if (kodePelanggan != null && terdaftar == null) return 'Outlet tidak ditemukan.';
+    if (terdaftar == null && pelanggan.any((k) => k.nama.toLowerCase() == outlet.trim().toLowerCase())) {
+      return 'Outlet ${outlet.trim()} sudah terdaftar. Pilih dari daftar pelanggan.';
+    }
+    final tolak = cekLokasiCheckIn(terdaftar, lokasi);
+    if (tolak != null) return tolak;
     final r = salesRepo;
     if (r != null) {
       try {
-        await r.checkIn(outlet: outlet, daerah: daerah, lat: lokasi?.lat, lng: lokasi?.lng, catatan: catatan);
+        await r.checkIn(
+          outlet: outlet,
+          kodePelanggan: kodePelanggan,
+          daerah: daerah,
+          lat: lokasi!.lat,
+          lng: lokasi.lng,
+          catatan: catatan,
+        );
       } catch (e) {
         return pesanErrorSales(e);
       }
-      await muatSalesDariSupabase();
+      await Future.wait([muatSalesDariSupabase(), muatPelangganDariSupabase()]);
       return null;
+    }
+    if (terdaftar == null) {
+      // Outlet baru dari lapangan: titik lokasinya = lokasi sales saat ini.
+      pelanggan.add(Kontak(
+        kode: kodeKontakBaru(false),
+        nama: outlet.trim(),
+        daerah: daerah,
+        lat: lokasi!.lat,
+        lng: lokasi.lng,
+      ));
     }
     kunjungan.insert(
       0,
       Kunjungan(
         kode: _kodeBerikut('KJ', kunjungan.map((e) => e.kode), 5),
         sales: sales,
-        outlet: outlet,
-        daerah: daerah,
+        outlet: terdaftar?.nama ?? outlet.trim(),
+        daerah: terdaftar?.daerah ?? daerah,
         checkIn: DateTime.now(),
         latIn: lokasi?.lat,
         lngIn: lokasi?.lng,
@@ -510,6 +554,11 @@ class AppState extends ChangeNotifier {
 
   Future<String?> checkOut(Kunjungan k, {Koordinat? lokasi, String catatan = ''}) async {
     if (!k.berlangsung) return 'Kunjungan ${k.kode} sudah check-out.';
+    final sisa = k.sisaSebelumCheckOut();
+    if (sisa > Duration.zero) {
+      return 'Check-out baru bisa ${Kunjungan.durasiMinimum.inMinutes} menit setelah check-in '
+          '(sisa ${sisa.inMinutes + 1} menit).';
+    }
     final r = salesRepo;
     if (r != null) {
       try {
@@ -845,6 +894,8 @@ class AppState extends ChangeNotifier {
           telepon: '0812-1111-2222',
           alamat: 'Jl. Melati No. 3',
           daerah: 'Banda Aceh',
+          lat: 5.5483,
+          lng: 95.3238,
         ),
         Kontak(
           kode: 'PLG002',
@@ -873,6 +924,8 @@ class AppState extends ChangeNotifier {
           telepon: '0819-9999-0000',
           alamat: 'Jl. Dahlia No. 5',
           daerah: 'Binjai',
+          lat: 3.6001,
+          lng: 98.4854,
         ),
         Kontak(kode: 'PLG006', nama: 'UMUM', alamat: '-'),
       ]);
@@ -968,11 +1021,11 @@ class AppState extends ChangeNotifier {
           sales: 'Rina Lestari',
           outlet: 'TOKO MAJU',
           daerah: 'Banda Aceh',
-          checkIn: skrg.subtract(const Duration(minutes: 25)),
+          checkIn: skrg.subtract(const Duration(minutes: 45)),
           latIn: 5.5483,
           lngIn: 95.3238,
           aktivitas: [
-            AktivitasKunjungan(waktu: skrg.subtract(const Duration(minutes: 23)), keterangan: 'Cek stok di rak outlet'),
+            AktivitasKunjungan(waktu: skrg.subtract(const Duration(minutes: 43)), keterangan: 'Cek stok di rak outlet'),
           ],
         ),
       ]);

@@ -39,13 +39,24 @@ Hak akses tiap role:
 Dua menu di bagian **SALES**. Sales mencatat pekerjaannya langsung dari aplikasi (web atau
 Android), dan Owner/Admin memantau serta memprosesnya.
 
+**Syarat kunjungan sah:**
+- Setiap outlet punya **titik lokasi** yang diisi Owner/Admin di **Data Pelanggan** (kolom
+  *Titik lokasi outlet*: tempel koordinat atau tautan Google Maps, atau tombol *Pakai lokasi saya
+  sekarang* saat berada di outlet). Sales tidak bisa mengubah titik ini (dijaga juga di database).
+- **Check-in hanya bisa dalam radius 100 m** dari titik outlet, dan **lokasi GPS wajib**. Di luar
+  radius, outlet tanpa titik, atau GPS ditolak = check-in ditolak. Dialog check-in menampilkan
+  jarak ke outlet.
+- **Check-out baru bisa 30 menit setelah check-in**; sebelum itu tombolnya menampilkan sisa waktu.
+- Outlet baru yang didaftarkan sales saat check-in langsung memakai lokasi sales saat itu sebagai
+  titiknya (Owner/Admin bisa memperbaikinya di Data Pelanggan).
+
 **Untuk Sales** (hanya melihat datanya sendiri):
 - **Kunjungan Sales → Check-in**: pilih outlet (atau ketik outlet baru, otomatis masuk Data
   Pelanggan), izinkan lokasi, lalu simpan. Selama berkunjung ada **Catat Aktivitas**,
   **Ambil Pesanan**, dan **Check-out**. Check-in/out merekam waktu dan koordinat GPS.
-  Waktu dicatat **server** (bukan jam perangkat) dan lokasi palsu (mock location) ditolak.
-  Satu sales hanya boleh punya satu kunjungan berjalan. Kalau GPS ditolak, Sales boleh lanjut
-  tanpa GPS, tetapi kunjungannya ditandai *Perlu Dicek*.
+  Waktu dicatat **server** (bukan jam perangkat), jarak & 30 menit juga dicek server, dan
+  lokasi palsu (mock location) ditolak di Android. Satu sales hanya boleh punya satu kunjungan
+  berjalan.
 - **Pesanan Sales → Pesanan Baru**: form yang sama dengan penjualan (satuan Dus, diskon), harga
   mengikuti harga jual dan terkunci. Saat sedang berkunjung, outlet dan nomor kunjungan terisi
   otomatis. Pesanan tersimpan berstatus *Baru* dan stok belum berubah.
@@ -53,8 +64,9 @@ Android), dan Owner/Admin memantau serta memprosesnya.
 **Untuk Owner/Admin**:
 - **Kunjungan Sales**: semua check-in/out dengan durasi dan GPS, filter periode/sales/status,
   rekap per sales, unduh Excel, dan detail (koordinat, aktivitas, **Salin Tautan Peta**).
-  Kunjungan ditandai **Perlu Dicek** kalau durasinya kurang dari 5 menit, check-out lebih dari
-  200 m dari titik check-in, tidak ada data GPS, atau belum check-out lebih dari 8 jam.
+  Kunjungan ditandai **Perlu Dicek** kalau durasinya kurang dari 30 menit, check-out lebih dari
+  100 m dari titik check-in, tidak ada data GPS, atau belum check-out lebih dari 8 jam (untuk data
+  lama; kunjungan baru sudah dijaga aturan di atas).
   Owner juga bisa check-in (untuk uji coba); Admin hanya memantau.
 - **Pesanan Sales**: detail pesanan dengan kecukupan stok, **Proses jadi Penjualan** (transaksi
   penjualan dibuat, stok berkurang, nomor penjualan tercatat di pesanan; stok kurang = tidak bisa

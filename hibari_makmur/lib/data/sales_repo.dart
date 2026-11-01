@@ -53,6 +53,7 @@ class SalesRepo {
   /// tidak bisa dimanipulasi; mengembalikan nomor kunjungan.
   Future<String> checkIn({
     required String outlet,
+    String? kodePelanggan,
     String daerah = '',
     double? lat,
     double? lng,
@@ -60,6 +61,7 @@ class SalesRepo {
   }) async {
     final kode = await _db.rpc('check_in_kunjungan', params: {
       'p_outlet': outlet,
+      'p_kode_pelanggan': kodePelanggan,
       'p_daerah': daerah,
       'p_lat': lat,
       'p_lng': lng,

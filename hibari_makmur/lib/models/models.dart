@@ -1,5 +1,15 @@
 import 'dart:math';
 
+/// Jarak dua titik GPS dalam meter (rumus haversine).
+double jarakMeter(double lat1, double lng1, double lat2, double lng2) {
+  const r = 6371000.0;
+  double rad(double d) => d * pi / 180;
+  final dLat = rad(lat2 - lat1);
+  final dLng = rad(lng2 - lng1);
+  final a = pow(sin(dLat / 2), 2) + cos(rad(lat1)) * cos(rad(lat2)) * pow(sin(dLng / 2), 2);
+  return 2 * r * asin(sqrt(a));
+}
+
 class Barang {
   Barang({
     required this.kode,
@@ -86,6 +96,8 @@ class Kontak {
     this.telepon = '',
     this.alamat = '',
     this.daerah = '',
+    this.lat,
+    this.lng,
   });
 
   String kode;
@@ -95,6 +107,13 @@ class Kontak {
 
   /// Kota / kabupaten, mis. Banda Aceh, Medan. Dipakai untuk laporan per daerah.
   String daerah;
+
+  /// Titik lokasi outlet (khusus pelanggan); sales hanya bisa check-in dalam
+  /// radius [Kunjungan.radiusOutlet] dari titik ini. Diatur Owner/Admin.
+  double? lat;
+  double? lng;
+
+  bool get adaLokasi => lat != null && lng != null;
 }
 
 class ItemTransaksi {
@@ -372,11 +391,14 @@ class Kunjungan {
   String catatan;
   final List<AktivitasKunjungan> aktivitas;
 
-  /// Kunjungan yang lebih singkat dari ini dicurigai (bukan kunjungan sungguhan).
-  static const durasiMinimum = Duration(minutes: 5);
+  /// Kunjungan sah minimal selama ini; check-out baru bisa setelahnya.
+  static const durasiMinimum = Duration(minutes: 30);
+
+  /// Sales harus berada dalam radius ini (meter) dari titik outlet untuk check-in.
+  static const radiusOutlet = 100.0;
 
   /// Jarak check-out dari titik check-in yang dianggap janggal (meter).
-  static const jarakMaksimum = 200.0;
+  static const jarakMaksimum = radiusOutlet;
 
   /// Kunjungan yang belum check-out lebih dari ini dianggap lupa check-out.
   static const batasBerlangsung = Duration(hours: 8);
@@ -388,12 +410,13 @@ class Kunjungan {
   /// Jarak antara titik check-in dan check-out dalam meter (null kalau tidak ada GPS).
   double? get jarakKeluarMasuk {
     if (!adaGps || latOut == null || lngOut == null) return null;
-    const r = 6371000.0;
-    double rad(double d) => d * pi / 180;
-    final dLat = rad(latOut! - latIn!);
-    final dLng = rad(lngOut! - lngIn!);
-    final a = pow(sin(dLat / 2), 2) + cos(rad(latIn!)) * cos(rad(latOut!)) * pow(sin(dLng / 2), 2);
-    return 2 * r * asin(sqrt(a));
+    return jarakMeter(latIn!, lngIn!, latOut!, lngOut!);
+  }
+
+  /// Sisa waktu sampai boleh check-out (nol kalau sudah boleh).
+  Duration sisaSebelumCheckOut([DateTime? sekarang]) {
+    final sisa = durasiMinimum - (sekarang ?? DateTime.now()).difference(checkIn);
+    return sisa.isNegative ? Duration.zero : sisa;
   }
 
   /// Hal yang perlu dicek owner/admin untuk mencegah kunjungan fiktif.

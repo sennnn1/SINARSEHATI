@@ -12,6 +12,10 @@ create table if not exists public.pelanggan (
 alter table public.pelanggan add column if not exists daerah text not null default '';
 create index if not exists pelanggan_daerah_idx on public.pelanggan (daerah);
 
+-- Titik lokasi outlet. Sales hanya bisa check-in dalam radius 100 m dari titik ini.
+alter table public.pelanggan add column if not exists lat double precision;
+alter table public.pelanggan add column if not exists lng double precision;
+
 -- Fungsi set_diubah_pada sudah dibuat oleh schema.sql; dibuat ulang di sini
 -- supaya file ini juga bisa dijalankan sendiri.
 create or replace function public.set_diubah_pada()
@@ -24,6 +28,30 @@ end $$;
 drop trigger if exists pelanggan_diubah_pada on public.pelanggan;
 create trigger pelanggan_diubah_pada before update on public.pelanggan
   for each row execute function public.set_diubah_pada();
+
+-- Titik lokasi outlet hanya boleh diisi / diubah Owner atau Admin (sales tidak
+-- bisa memindahkan titik outlet ke tempatnya sendiri). Pengecualian: outlet baru
+-- yang didaftarkan sales saat check-in memakai lokasi sales saat itu
+-- (lewat fungsi check_in_kunjungan di sales.sql).
+create or replace function public.jaga_lokasi_pelanggan()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if (tg_op = 'INSERT' and (new.lat is not null or new.lng is not null))
+     or (tg_op = 'UPDATE' and (new.lat is distinct from old.lat or new.lng is distinct from old.lng)) then
+    if coalesce(current_setting('sinar.lokasi_dari_checkin', true), '') <> '1'
+       and coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
+      raise exception 'Hanya Owner atau Admin yang boleh mengatur titik lokasi outlet.';
+    end if;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists pelanggan_jaga_lokasi on public.pelanggan;
+create trigger pelanggan_jaga_lokasi before insert or update on public.pelanggan
+  for each row execute function public.jaga_lokasi_pelanggan();
 
 -- Keamanan: hanya pengguna yang sudah login di aplikasi yang boleh akses.
 alter table public.pelanggan enable row level security;

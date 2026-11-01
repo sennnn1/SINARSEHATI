@@ -32,13 +32,17 @@ class KontakRepo {
         telepon: (m['telepon'] as String?) ?? '',
         alamat: (m['alamat'] as String?) ?? '',
         daerah: (m['daerah'] as String?) ?? '',
+        lat: (m['lat'] as num?)?.toDouble(),
+        lng: (m['lng'] as num?)?.toDouble(),
       );
 
-  static Map<String, dynamic> _keMap(Kontak k) => {
+  /// Titik lokasi hanya ada di tabel pelanggan (supplier tidak punya kolomnya).
+  Map<String, dynamic> _keMap(Kontak k) => {
         'kode': k.kode,
         'nama': k.nama,
         'telepon': k.telepon,
         'alamat': k.alamat,
         'daerah': k.daerah,
+        if (tabel == 'pelanggan') ...{'lat': k.lat, 'lng': k.lng},
       };
 }

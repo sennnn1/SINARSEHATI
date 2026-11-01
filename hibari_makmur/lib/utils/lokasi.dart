@@ -14,6 +14,28 @@ class Koordinat {
   String get teks => '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}';
 }
 
+/// Membaca titik dari teks koordinat ("5.5483, 95.3238") atau tautan Google Maps
+/// (".../@5.5483,95.3238,17z", "...?q=5.5483,95.3238", "...!3d5.5483!4d95.3238").
+/// Null kalau tidak ada koordinat yang valid.
+Koordinat? bacaKoordinat(String teks) {
+  final t = teks.trim();
+  const angka = r'(-?\d{1,3}(?:\.\d+)?)';
+  final pola = [
+    RegExp('!3d$angka!4d$angka'),
+    RegExp('@$angka,\\s*$angka'),
+    RegExp('[?&](?:q|query|ll)=$angka,\\s*$angka'),
+    RegExp('^$angka\\s*[,; ]\\s*$angka\$'),
+  ];
+  for (final p in pola) {
+    final m = p.firstMatch(t);
+    if (m == null) continue;
+    final lat = double.parse(m.group(1)!);
+    final lng = double.parse(m.group(2)!);
+    if (lat.abs() <= 90 && lng.abs() <= 180) return Koordinat(lat, lng);
+  }
+  return null;
+}
+
 /// Lokasi tidak bisa diambil; [pesan] aman ditampilkan ke pengguna.
 class LokasiGagal implements Exception {
   const LokasiGagal(this.pesan);

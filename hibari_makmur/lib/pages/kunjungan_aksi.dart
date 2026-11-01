@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/app_state.dart';
@@ -64,9 +66,12 @@ class LokasiController extends ChangeNotifier {
 
 /// Kotak status lokasi GPS di dialog check-in / check-out.
 class LokasiPanel extends StatelessWidget {
-  const LokasiPanel({super.key, required this.gps});
+  const LokasiPanel({super.key, required this.gps, this.bolehTanpaGps = true});
 
   final LokasiController gps;
+
+  /// False untuk check-in: lokasi wajib supaya jarak ke outlet bisa diperiksa.
+  final bool bolehTanpaGps;
 
   @override
   Widget build(BuildContext context) {
@@ -77,43 +82,65 @@ class LokasiPanel extends StatelessWidget {
         final Widget isi;
         if (gps.memuat) {
           warna = AppColors.blue;
-          isi = const Row(children: [
-            SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-            SizedBox(width: 10),
-            Expanded(child: Text('Mengambil lokasi GPS...')),
-          ]);
+          isi = const Row(
+            children: [
+              SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              SizedBox(width: 10),
+              Expanded(child: Text('Mengambil lokasi GPS...')),
+            ],
+          );
         } else if (gps.lokasi != null) {
           final l = gps.lokasi!;
           warna = AppColors.green;
-          isi = Row(children: [
-            const Icon(Icons.my_location, size: 20, color: AppColors.green),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text('Lokasi didapat: ${l.teks}${l.akurasi == null ? '' : '  (±${l.akurasi!.round()} m)'}'),
-            ),
-            TextButton(onPressed: gps.ambil, child: const Text('Perbarui')),
-          ]);
-        } else {
-          warna = const Color(0xFFB45309);
-          isi = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Icon(Icons.location_off_outlined, size: 20, color: Color(0xFFB45309)),
+          isi = Row(
+            children: [
+              const Icon(Icons.my_location, size: 20, color: AppColors.green),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(gps.error ?? 'Lokasi belum diambil.', style: const TextStyle(color: Color(0xFF9A3412))),
+                child: Text(
+                  'Lokasi didapat: ${l.teks}${l.akurasi == null ? '' : '  (±${l.akurasi!.round()} m)'}',
+                ),
               ),
-            ]),
-            Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-              TextButton(onPressed: gps.ambil, child: const Text('Coba lagi')),
-              InkWell(
-                onTap: () => gps.ubahTanpaGps(!gps.tanpaGps),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Checkbox(value: gps.tanpaGps, onChanged: (v) => gps.ubahTanpaGps(v ?? false)),
-                  const Flexible(child: Text('Lanjut tanpa GPS (ditandai Perlu Dicek)')),
-                ]),
+              TextButton(onPressed: gps.ambil, child: const Text('Perbarui')),
+            ],
+          );
+        } else {
+          warna = const Color(0xFFB45309);
+          isi = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.location_off_outlined, size: 20, color: Color(0xFFB45309)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      gps.error ?? 'Lokasi belum diambil.',
+                      style: const TextStyle(color: Color(0xFF9A3412)),
+                    ),
+                  ),
+                ],
               ),
-            ]),
-          ]);
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton(onPressed: gps.ambil, child: const Text('Coba lagi')),
+                  if (bolehTanpaGps)
+                    InkWell(
+                      onTap: () => gps.ubahTanpaGps(!gps.tanpaGps),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Checkbox(value: gps.tanpaGps, onChanged: (v) => gps.ubahTanpaGps(v ?? false)),
+                          const Flexible(child: Text('Lanjut tanpa GPS (ditandai Perlu Dicek)')),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
         }
         return Container(
           width: double.infinity,
@@ -174,21 +201,20 @@ class _CheckInDialogState extends State<CheckInDialog> {
     final nama = outlet.text.trim();
     if (nama.isEmpty) return setState(() => error = 'Pilih atau ketik nama outlet.');
     if (gps.memuat) return setState(() => error = 'Tunggu sampai lokasi GPS selesai diambil.');
-    if (!gps.siap) {
-      return setState(() => error = 'Lokasi belum didapat. Coba lagi, atau pilih lanjut tanpa GPS.');
-    }
+    final kontak = _kontak(s);
+    final tolak = AppState.cekLokasiCheckIn(kontak, gps.lokasi);
+    if (tolak != null) return setState(() => error = tolak);
     setState(() {
       menyimpan = true;
       error = null;
     });
-    final kontak = _kontak(s);
     final namaOutlet = kontak?.nama ?? nama;
-    final daerahOutlet = kontak?.daerah ?? s.rapikanDaerah(daerah.text);
     final e = await s.checkIn(
       sales: widget.sales,
       outlet: namaOutlet,
-      daerah: daerahOutlet,
-      lokasi: gps.dipakai,
+      kodePelanggan: kontak?.kode,
+      daerah: kontak?.daerah ?? s.rapikanDaerah(daerah.text),
+      lokasi: gps.lokasi,
       catatan: catatan.text.trim(),
     );
     if (!mounted) return;
@@ -199,8 +225,6 @@ class _CheckInDialogState extends State<CheckInDialog> {
       });
       return;
     }
-    // Outlet yang belum ada ikut ditambahkan ke Data Pelanggan.
-    if (kontak == null) s.simpanKontak(false, Kontak(kode: s.kodeKontakBaru(false), nama: nama, daerah: daerahOutlet));
     Navigator.pop(context, namaOutlet);
   }
 
@@ -217,40 +241,56 @@ class _CheckInDialogState extends State<CheckInDialog> {
       labelSimpan: 'Check-in',
       ikonSimpan: Icons.login,
       onSave: _simpan,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SaranField(
-          controller: outlet,
-          saran: () => s.pelanggan.map((k) => k.nama).where((n) => n != 'UMUM'),
-          label: 'Outlet yang dikunjungi',
-          hint: 'Ketik nama outlet / pelanggan',
-          icon: Icons.storefront_outlined,
-        ),
-        if (kontak != null && kontak.daerah.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 6, left: 4),
-            child: Text('Pelanggan terdaftar · ${kontak.daerah}',
-                style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
-          ),
-        if (baru) ...[
-          const SizedBox(height: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           SaranField(
-            controller: daerah,
-            saran: () => {...s.daerahTerpakai, ...AppState.daerahSaran},
-            label: 'Daerah outlet baru',
-            hint: 'mis. Banda Aceh',
-            icon: Icons.place_outlined,
+            controller: outlet,
+            saran: () => s.pelanggan.map((k) => k.nama).where((n) => n != 'UMUM'),
+            label: 'Outlet yang dikunjungi',
+            hint: 'Ketik nama outlet / pelanggan',
+            icon: Icons.storefront_outlined,
           ),
-          const Padding(
-            padding: EdgeInsets.only(top: 6, left: 4),
-            child: Text('Outlet baru akan ditambahkan ke Data Pelanggan.',
-                style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+          if (kontak != null && kontak.daerah.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4),
+              child: Text(
+                'Pelanggan terdaftar · ${kontak.daerah}',
+                style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+              ),
+            ),
+          if (baru) ...[
+            const SizedBox(height: 12),
+            SaranField(
+              controller: daerah,
+              saran: () => {...s.daerahTerpakai, ...AppState.daerahSaran},
+              label: 'Daerah outlet baru',
+              hint: 'mis. Banda Aceh',
+              icon: Icons.place_outlined,
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 6, left: 4),
+              child: Text(
+                'Outlet baru akan ditambahkan ke Data Pelanggan dengan titik lokasi Anda saat ini.',
+                style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          LokasiPanel(gps: gps, bolehTanpaGps: false),
+          // Jarak ke titik outlet: check-in hanya bisa dalam radius 100 m.
+          if (kontak != null)
+            ListenableBuilder(
+              listenable: gps,
+              builder: (context, _) => _JarakOutlet(outlet: kontak, lokasi: gps.lokasi),
+            ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: catatan,
+            decoration: const InputDecoration(labelText: 'Catatan (opsional)'),
           ),
         ],
-        const SizedBox(height: 16),
-        LokasiPanel(gps: gps),
-        const SizedBox(height: 12),
-        TextField(controller: catatan, decoration: const InputDecoration(labelText: 'Catatan (opsional)')),
-      ]),
+      ),
     );
   }
 }
@@ -312,28 +352,25 @@ class _CheckOutDialogState extends State<CheckOutDialog> {
       labelSimpan: 'Check-out',
       ikonSimpan: Icons.logout,
       onSave: _simpan,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(k.outlet, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Text('Check-in ${jam(k.checkIn)} · berjalan ${teksDurasi(lama)}',
-            style: const TextStyle(color: AppColors.muted)),
-        if (lama < Kunjungan.durasiMinimum)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: Text(
-              'Kunjungan kurang dari 5 menit akan ditandai "Perlu Dicek" untuk owner dan admin.',
-              style: TextStyle(color: Color(0xFFB45309), fontSize: 13),
-            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(k.outlet, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(
+            'Check-in ${jam(k.checkIn)} · berjalan ${teksDurasi(lama)}',
+            style: const TextStyle(color: AppColors.muted),
           ),
-        const SizedBox(height: 16),
-        LokasiPanel(gps: gps),
-        const SizedBox(height: 12),
-        TextField(
-          controller: catatan,
-          maxLines: 2,
-          decoration: const InputDecoration(labelText: 'Catatan akhir kunjungan (opsional)'),
-        ),
-      ]),
+          const SizedBox(height: 16),
+          LokasiPanel(gps: gps),
+          const SizedBox(height: 12),
+          TextField(
+            controller: catatan,
+            maxLines: 2,
+            decoration: const InputDecoration(labelText: 'Catatan akhir kunjungan (opsional)'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -349,7 +386,12 @@ class AktivitasDialog extends StatefulWidget {
 }
 
 class _AktivitasDialogState extends State<AktivitasDialog> {
-  static const saran = ['Cek stok di rak outlet', 'Menawarkan produk baru', 'Menagih pembayaran', 'Bertemu pemilik outlet'];
+  static const saran = [
+    'Cek stok di rak outlet',
+    'Menawarkan produk baru',
+    'Menagih pembayaran',
+    'Bertemu pemilik outlet',
+  ];
 
   final teks = TextEditingController();
   String? error;
@@ -388,100 +430,215 @@ class _AktivitasDialogState extends State<AktivitasDialog> {
       error: error,
       menyimpan: menyimpan,
       onSave: _simpan,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        TextField(
-          controller: teks,
-          autofocus: true,
-          maxLines: 2,
-          decoration: const InputDecoration(labelText: 'Aktivitas', hintText: 'mis. Menawarkan batu grinda baru'),
-        ),
-        const SizedBox(height: 10),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final t in saran) ActionChip(label: Text(t), onPressed: () => setState(() => teks.text = t)),
-        ]),
-      ]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: teks,
+            autofocus: true,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Aktivitas',
+              hintText: 'mis. Menawarkan batu grinda baru',
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final t in saran)
+                ActionChip(label: Text(t), onPressed: () => setState(() => teks.text = t)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Jarak ke outlet: 35 m" (hijau, dalam radius) atau peringatan merah.
+class _JarakOutlet extends StatelessWidget {
+  const _JarakOutlet({required this.outlet, required this.lokasi});
+
+  final Kontak outlet;
+  final Koordinat? lokasi;
+
+  @override
+  Widget build(BuildContext context) {
+    final String teks;
+    final bool aman;
+    if (!outlet.adaLokasi) {
+      teks = 'Outlet ini belum punya titik lokasi. Minta Owner/Admin mengisinya di Data Pelanggan.';
+      aman = false;
+    } else if (lokasi == null) {
+      return const SizedBox.shrink();
+    } else {
+      final jarak = jarakMeter(lokasi!.lat, lokasi!.lng, outlet.lat!, outlet.lng!).round();
+      aman = jarak <= Kunjungan.radiusOutlet;
+      teks = aman
+          ? 'Jarak ke outlet: $jarak m (dalam radius ${Kunjungan.radiusOutlet.round()} m)'
+          : 'Jarak ke outlet: $jarak m. Terlalu jauh, mendekat dulu (maks. ${Kunjungan.radiusOutlet.round()} m).';
+    }
+    final warna = aman ? AppColors.green : AppColors.red;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(aman ? Icons.check_circle_outline : Icons.block, size: 18, color: warna),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              teks,
+              style: TextStyle(color: warna, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
 /// Kartu "Kunjungan Saya" di halaman Kunjungan Sales: check-in, catat aktivitas,
 /// ambil pesanan, dan check-out.
-class KunjunganSayaCard extends StatelessWidget {
+class KunjunganSayaCard extends StatefulWidget {
   const KunjunganSayaCard({super.key, required this.nama});
 
   final String nama;
 
   @override
+  State<KunjunganSayaCard> createState() => _KunjunganSayaCardState();
+}
+
+class _KunjunganSayaCardState extends State<KunjunganSayaCard> {
+  /// Memperbarui durasi dan hitung mundur check-out tiap 30 detik.
+  late final Timer _detak = Timer.periodic(const Duration(seconds: 30), (_) {
+    if (mounted) setState(() {});
+  });
+
+  @override
+  void initState() {
+    super.initState();
+    _detak;
+  }
+
+  @override
+  void dispose() {
+    _detak.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final nama = widget.nama;
     final s = AppScope.of(context);
     final k = s.kunjunganAktif(nama);
     final lama = k == null ? null : DateTime.now().difference(k.checkIn);
+    final sisa = k?.sisaSebelumCheckOut() ?? Duration.zero;
 
     Future<void> checkIn() async {
-      final outlet = await showDialog<String>(context: context, builder: (_) => CheckInDialog(sales: nama));
+      final outlet = await showDialog<String>(
+        context: context,
+        builder: (_) => CheckInDialog(sales: nama),
+      );
       if (outlet != null && context.mounted) toast(context, 'Check-in di $outlet berhasil.');
     }
 
     Future<void> checkOut() async {
-      final ok = await showDialog<bool>(context: context, builder: (_) => CheckOutDialog(kunjungan: k!));
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => CheckOutDialog(kunjungan: k!),
+      );
       if (ok == true && context.mounted) {
         toast(context, 'Check-out berhasil. Durasi kunjungan ${teksDurasi(k!.durasi)}.');
       }
     }
 
     Future<void> aktivitas() async {
-      final ok = await showDialog<bool>(context: context, builder: (_) => AktivitasDialog(kunjungan: k!));
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => AktivitasDialog(kunjungan: k!),
+      );
       if (ok == true && context.mounted) toast(context, 'Aktivitas dicatat.');
     }
 
     return AppCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: (k == null ? AppColors.blue : AppColors.green).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(k == null ? Icons.pin_drop_outlined : Icons.directions_walk,
-                color: k == null ? AppColors.blue : AppColors.green),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(k == null ? 'Kunjungan Saya' : 'Sedang berkunjung di ${k.outlet}',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 2),
-              Text(
-                k == null
-                    ? 'Belum check-in. Tekan Check-in saat tiba di outlet.'
-                    : 'Check-in ${jam(k.checkIn)} · berjalan ${teksDurasi(lama)} · ${k.aktivitas.length} aktivitas'
-                        '${k.adaGps ? '' : ' · tanpa GPS'}',
-                style: const TextStyle(color: AppColors.muted),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: (k == null ? AppColors.blue : AppColors.green).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  k == null ? Icons.pin_drop_outlined : Icons.directions_walk,
+                  color: k == null ? AppColors.blue : AppColors.green,
+                ),
               ),
-            ]),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      k == null ? 'Kunjungan Saya' : 'Sedang berkunjung di ${k.outlet}',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      k == null
+                          ? 'Belum check-in. Tekan Check-in saat tiba di outlet.'
+                          : 'Check-in ${jam(k.checkIn)} · berjalan ${teksDurasi(lama)} · ${k.aktivitas.length} aktivitas'
+                                '${k.adaGps ? '' : ' · tanpa GPS'}',
+                      style: const TextStyle(color: AppColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ]),
-        const SizedBox(height: 14),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          if (k == null)
-            FilledButton.icon(onPressed: checkIn, icon: const Icon(Icons.login, size: 18), label: const Text('Check-in'))
-          else ...[
-            OutlinedButton.icon(
-              onPressed: aktivitas,
-              icon: const Icon(Icons.edit_note, size: 18),
-              label: const Text('Catat Aktivitas'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => bukaPesananBaru(context),
-              icon: const Icon(Icons.add_shopping_cart, size: 18),
-              label: const Text('Ambil Pesanan'),
-            ),
-            FilledButton.icon(onPressed: checkOut, icon: const Icon(Icons.logout, size: 18), label: const Text('Check-out')),
-          ],
-        ]),
-      ]),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (k == null)
+                FilledButton.icon(
+                  onPressed: checkIn,
+                  icon: const Icon(Icons.login, size: 18),
+                  label: const Text('Check-in'),
+                )
+              else ...[
+                OutlinedButton.icon(
+                  onPressed: aktivitas,
+                  icon: const Icon(Icons.edit_note, size: 18),
+                  label: const Text('Catat Aktivitas'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => bukaPesananBaru(context),
+                  icon: const Icon(Icons.add_shopping_cart, size: 18),
+                  label: const Text('Ambil Pesanan'),
+                ),
+                // Check-out baru bisa setelah 30 menit (syarat kunjungan sah).
+                FilledButton.icon(
+                  onPressed: sisa > Duration.zero ? null : checkOut,
+                  icon: const Icon(Icons.logout, size: 18),
+                  label: Text(
+                    sisa > Duration.zero ? 'Check-out (${sisa.inMinutes + 1} menit lagi)' : 'Check-out',
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
