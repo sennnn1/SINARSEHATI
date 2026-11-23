@@ -57,6 +57,7 @@ class _DashboardPageState extends State<DashboardPage> {
               label: 'Total Penjualan',
               value: rupiah(pjIni),
               persen: persenPerubahan(pjIni, s.totalDalam(s.penjualan, lalu)),
+              onTap: () => nav.buka('Laporan Penjualan'),
             ),
             _StatCard(
               icon: Icons.shopping_cart_outlined,
@@ -64,6 +65,7 @@ class _DashboardPageState extends State<DashboardPage> {
               label: 'Total Pembelian',
               value: rupiah(pbIni),
               persen: persenPerubahan(pbIni, s.totalDalam(s.pembelian, lalu)),
+              onTap: () => nav.buka('Laporan Pembelian'),
             ),
             _StatCard(
               icon: Icons.inventory_2_outlined,
@@ -71,6 +73,7 @@ class _DashboardPageState extends State<DashboardPage> {
               label: 'Nilai Stok Barang',
               value: rupiah(s.nilaiStok),
               catatan: '${s.barang.length} jenis barang',
+              onTap: () => nav.buka('Laporan Stok'),
             ),
             _StatCard(
               icon: Icons.pie_chart_rounded,
@@ -78,6 +81,7 @@ class _DashboardPageState extends State<DashboardPage> {
               label: 'Laba Kotor',
               value: rupiah(lkIni),
               persen: persenPerubahan(lkIni, s.labaKotorDalam(lalu)),
+              onTap: () => nav.buka('Laba Kotor'),
             ),
           ],
         ),
@@ -128,11 +132,7 @@ class _DashboardPageState extends State<DashboardPage> {
             ],
           ),
           const SizedBox(height: 8),
-          GroupedBarChart(
-            labels: bulanPendek,
-            series: [pj, pb],
-            colors: const [AppColors.green, AppColors.blue],
-          ),
+          GroupedBarChart(labels: bulanPendek, series: [pj, pb], colors: const [AppColors.green, AppColors.blue]),
         ],
       ),
     );
@@ -227,23 +227,24 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Widget _stokMenipis(AppState s, VoidCallback lihat) {
+    final daftar = s.stokMenipis;
     return SectionCard(
-      title: 'Stok Menipis',
+      title: 'Stok Menipis / Habis (${daftar.length})',
       icon: Icons.warning_rounded,
       iconColor: AppColors.red,
       trailing: LinkText('Lihat Semua', onTap: lihat),
       child: SimpleTable(
         emptyText: 'Semua stok aman 👍',
-        columns: [kol('No'), kol('Kode'), kol('Nama Barang'), kol('Stok'), kol('Min. Stok'), kol('Satuan')],
+        columns: [kol('No'), kol('Kode'), kol('Nama Barang'), kol('Stok'), kol('Status'), kol('Satuan')],
         rows: [
-          for (final (i, b) in s.stokMenipis.take(5).indexed)
+          for (final (i, b) in daftar.take(5).indexed)
             DataRow(
               cells: [
                 sel('${i + 1}'),
                 sel(b.kode),
                 sel(b.nama),
                 sel('${b.stok}', color: AppColors.red, bold: true),
-                sel('${b.minStok}'),
+                DataCell(StatusBadge(b.statusStok)),
                 sel(b.satuan),
               ],
             ),
@@ -301,8 +302,8 @@ List<ProdukTerjual> produkTerlaris(Iterable<Transaksi> penjualan) {
   for (final t in penjualan) {
     for (final i in t.items) {
       final p = map.putIfAbsent(i.kodeBarang, () => ProdukTerjual(i.kodeBarang, i.namaBarang, i.satuanDasar));
-      p.qty += i.qtyDasar;
-      p.pendapatan += t.porsiTotal(i);
+      p.qty += t.qtyDasarBersih(i);
+      p.pendapatan += t.porsiBersih(i);
     }
   }
   return map.values.toList()..sort((a, b) => b.qty.compareTo(a.qty));
@@ -316,6 +317,7 @@ class _StatCard extends StatelessWidget {
     required this.value,
     this.persen,
     this.catatan,
+    this.onTap,
   });
 
   final IconData icon;
@@ -325,6 +327,9 @@ class _StatCard extends StatelessWidget {
   final double? persen;
   final String? catatan;
 
+  /// Membuka halaman rinciannya (mis. laporan penjualan).
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context) {
     final naik = (persen ?? 0) >= 0;
@@ -333,101 +338,114 @@ class _StatCard extends StatelessWidget {
       padding: EdgeInsets.zero,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(14),
-        child: Stack(
-          children: [
-            // Lingkaran dekoratif di pojok kanan atas.
-            Positioned(
-              right: -28,
-              top: -28,
-              child: Container(
-                width: 96,
-                height: 96,
-                decoration: BoxDecoration(color: color.withValues(alpha: 0.07), shape: BoxShape.circle),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            mouseCursor: onTap == null ? null : SystemMouseCursors.click,
+            child: Stack(
+              children: [
+                // Lingkaran dekoratif di pojok kanan atas.
+                Positioned(
+                  right: -28,
+                  top: -28,
+                  child: Container(
+                    width: 96,
+                    height: 96,
+                    decoration: BoxDecoration(color: color.withValues(alpha: 0.07), shape: BoxShape.circle),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.13),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(icon, color: color, size: 22),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          label,
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            color: AppColors.muted,
-                            fontWeight: FontWeight.w500,
+                      Row(
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.13),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(icon, color: color, size: 22),
                           ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              label,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                color: AppColors.muted,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          value,
+                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.4),
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      if (persen != null)
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: warna.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    naik ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                                    size: 15,
+                                    color: warna,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '${persen!.abs().round()}%',
+                                    style: TextStyle(color: warna, fontSize: 12, fontWeight: FontWeight.w700),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Flexible(
+                              child: Text(
+                                'dari bulan lalu',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
+                          catatan ?? 'Bulan lalu belum ada data',
+                          style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+                        ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      value,
-                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.4),
-                    ),
+                ),
+                if (onTap != null)
+                  const Positioned(
+                    right: 12,
+                    bottom: 12,
+                    child: Icon(Icons.arrow_forward_rounded, size: 18, color: AppColors.muted),
                   ),
-                  const SizedBox(height: 8),
-                  if (persen != null)
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: warna.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                naik ? Icons.trending_up_rounded : Icons.trending_down_rounded,
-                                size: 15,
-                                color: warna,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                '${persen!.abs().round()}%',
-                                style: TextStyle(color: warna, fontSize: 12, fontWeight: FontWeight.w700),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        const Flexible(
-                          child: Text(
-                            'dari bulan lalu',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: AppColors.muted, fontSize: 12.5),
-                          ),
-                        ),
-                      ],
-                    )
-                  else
-                    Text(
-                      catatan ?? 'Bulan lalu belum ada data',
-                      style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
-                    ),
-                ],
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

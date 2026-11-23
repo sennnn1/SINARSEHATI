@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-
 import '../auth/auth_service.dart';
 import '../utils/lokasi.dart';
 
@@ -129,6 +128,7 @@ class _KontakPageState extends State<KontakPage> {
                   kol('Kode'),
                   kol('Nama $label'),
                   kol('Daerah'),
+                  kol('Pembayaran'),
                   if (!sup) kol('Lokasi'),
                   kol('Telepon'),
                   kol('Alamat'),
@@ -153,6 +153,7 @@ class _KontakPageState extends State<KontakPage> {
                       sel(k.kode),
                       selPanjang(k.nama, lebar: 170),
                       sel(k.daerah.isEmpty ? '-' : k.daerah),
+                      sel(teksTermin(k.termin)),
                       if (!sup)
                         sel(k.adaLokasi ? 'Ada' : 'Belum',
                             color: k.adaLokasi ? AppColors.green : AppColors.orange),
@@ -175,6 +176,16 @@ class _KontakPageState extends State<KontakPage> {
                                 builder: (_) => RincianBelanjaDialog(kontak: k, supplier: sup, tahunAwal: tahun),
                               ),
                             ),
+                            if (sup)
+                              AksiButton(
+                                icon: Icons.inventory_2_outlined,
+                                tooltip: 'Barang yang dijual supplier ini',
+                                color: AppColors.orange,
+                                onPressed: () => showDialog(
+                                  context: context,
+                                  builder: (_) => BarangSupplierDialog(supplier: k),
+                                ),
+                              ),
                             AksiButton(
                               icon: Icons.edit_outlined,
                               tooltip: 'Ubah',
@@ -345,6 +356,7 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
   late final telepon = TextEditingController(text: widget.kontak?.telepon);
   late final alamat = TextEditingController(text: widget.kontak?.alamat);
   late String daerah = widget.kontak?.daerah ?? '';
+  late int termin = widget.kontak?.termin ?? 0;
 
   /// Titik lokasi outlet ("lat, lng" atau tautan Google Maps), khusus pelanggan.
   late final lokasi = TextEditingController(
@@ -411,6 +423,7 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
           daerah: s.rapikanDaerah(daerah),
           lat: bolehIsiGps ? titik?.lat : widget.kontak?.lat,
           lng: bolehIsiGps ? titik?.lng : widget.kontak?.lng,
+          termin: termin,
         );
         s.simpanKontak(widget.supplier, k, kodeLama: widget.kontak?.kode);
         Navigator.pop(context);
@@ -420,9 +433,12 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
         key: _form,
         child: Column(
           children: [
-            TextFormField(
+            KodeField(
               controller: kode,
-              decoration: const InputDecoration(labelText: 'Kode'),
+              maxLength: 10,
+              label: 'Kode',
+              dataLama: widget.kontak != null,
+              bolehDisetujui: AuthScope.read(context).user?.role == 'Owner',
               validator: (v) {
                 final k = (v ?? '').trim().toUpperCase();
                 if (k.isEmpty) return 'Wajib diisi';
@@ -459,6 +475,17 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
                   suffixIcon: Icon(Icons.place_outlined, size: 20),
                 ),
               ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: terminPembayaran.contains(termin) ? termin : 0,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Pembayaran',
+                helperText: 'Terisi otomatis saat membuat transaksi',
+              ),
+              items: [for (final h in terminPembayaran) DropdownMenuItem(value: h, child: Text(teksTermin(h)))],
+              onChanged: (v) => setState(() => termin = v ?? 0),
             ),
             const SizedBox(height: 12),
             TextFormField(
@@ -510,6 +537,163 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Daftar barang yang dijual satu supplier. Barang bisa ditambahkan dari awal
+/// (sebelum ada pembelian) supaya form pembelian langsung memuat barang
+/// supplier ini. Disimpan sebagai Supplier Utama di Data Barang; barang yang
+/// pernah dibeli dari supplier ini juga ikut tampil.
+class BarangSupplierDialog extends StatefulWidget {
+  const BarangSupplierDialog({super.key, required this.supplier});
+
+  final Kontak supplier;
+
+  @override
+  State<BarangSupplierDialog> createState() => _BarangSupplierDialogState();
+}
+
+class _BarangSupplierDialogState extends State<BarangSupplierDialog> {
+  String cari = '';
+
+  /// Mengganti kunci Autocomplete supaya kolom tambah kosong lagi.
+  int _versi = 0;
+
+  void _atur(AppState s, Barang b, String? kodeSupplier) {
+    s.simpanBarang(b.copy()..kodeSupplier = kodeSupplier);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final sup = widget.supplier;
+    final boleh = AuthScope.of(context).bolehUbahBarang;
+    final beli = {for (final r in s.barangDariSupplier(sup.nama)) r.kode: r};
+    final namaSupplier = {for (final k in s.supplier) k.kode: k.nama};
+    final q = cari.trim().toLowerCase();
+    final data = [
+      for (final b in s.barang)
+        if (b.kodeSupplier == sup.kode || beli.containsKey(b.kode)) b,
+    ]..sort((a, b) => a.kode.compareTo(b.kode));
+    final tampil = [
+      for (final b in data)
+        if (q.isEmpty || b.kode.toLowerCase().contains(q) || b.nama.toLowerCase().contains(q)) b,
+    ];
+    String label(Barang b) => '${b.kode} — ${b.nama}';
+
+    return AlertDialog(
+      title: Text('Barang dari ${sup.nama}'),
+      content: SizedBox(
+        width: 820,
+        child: SingleChildScrollView(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            Text(
+              '${data.length} barang dijual supplier ini. Barang di daftar ini otomatis muncul saat '
+              'membuat Pesanan Pembelian / Pembelian dari ${sup.nama}.',
+              style: const TextStyle(color: AppColors.muted),
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              if (boleh)
+                SizedBox(
+                  width: 380,
+                  child: Autocomplete<Barang>(
+                    key: ValueKey(_versi),
+                    displayStringForOption: label,
+                    optionsBuilder: (v) {
+                      final t = v.text.trim().toLowerCase();
+                      if (t.isEmpty) return const Iterable<Barang>.empty();
+                      return s.barang
+                          .where((b) =>
+                              b.kodeSupplier != sup.kode &&
+                              (b.kode.toLowerCase().contains(t) || b.nama.toLowerCase().contains(t)))
+                          .take(30);
+                    },
+                    optionsViewBuilder: (context, onSelected, options) => Align(
+                      alignment: Alignment.topLeft,
+                      child: Material(
+                        elevation: 4,
+                        borderRadius: BorderRadius.circular(10),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 280, maxWidth: 380),
+                          child: ListView(padding: EdgeInsets.zero, shrinkWrap: true, children: [
+                            for (final b in options)
+                              ListTile(
+                                dense: true,
+                                title: Text(label(b)),
+                                subtitle: namaSupplier[b.kodeSupplier] == null
+                                    ? null
+                                    : Text('Sekarang: ${namaSupplier[b.kodeSupplier]}'),
+                                onTap: () => onSelected(b),
+                              ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                    onSelected: (b) {
+                      _atur(s, b, sup.kode);
+                      setState(() => _versi++);
+                      toast(context, '${b.nama} ditambahkan ke ${sup.nama}');
+                    },
+                    fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
+                      controller: controller,
+                      focusNode: focus,
+                      onSubmitted: (_) => onSubmit(),
+                      decoration: const InputDecoration(
+                        labelText: 'Tambah barang',
+                        hintText: 'Ketik kode / nama barang',
+                        prefixIcon: Icon(Icons.add, size: 20),
+                      ),
+                    ),
+                  ),
+                ),
+              SearchBox(hint: 'Cari di daftar ini', onChanged: (v) => setState(() => cari = v)),
+            ]),
+            const SizedBox(height: 12),
+            SimpleTable(
+              perPage: 10,
+              emptyText: 'Belum ada barang untuk supplier ini. Tambahkan lewat kolom "Tambah barang".',
+              columns: [
+                kol('Kode'),
+                kol('Nama Barang'),
+                kol('Satuan'),
+                kol('Total Dibeli', angka: true),
+                kol('Harga Terakhir', angka: true),
+                kol('Terakhir Beli'),
+                if (boleh) kol('Aksi'),
+              ],
+              rows: [
+                for (final b in tampil)
+                  DataRow(cells: [
+                    sel(b.kode),
+                    selPanjang(b.nama, lebar: 240),
+                    sel(b.satuan),
+                    sel(beli[b.kode] == null ? '-' : '${angka(beli[b.kode]!.qty)} ${b.satuan}'),
+                    sel(beli[b.kode] == null ? '-' : rupiah(beli[b.kode]!.hargaTerakhir)),
+                    sel(beli[b.kode] == null ? '-' : tgl(beli[b.kode]!.terakhir)),
+                    if (boleh)
+                      DataCell(b.kodeSupplier == sup.kode
+                          ? AksiButton(
+                              icon: Icons.link_off,
+                              tooltip: 'Keluarkan dari supplier ini',
+                              color: AppColors.red,
+                              onPressed: () {
+                                _atur(s, b, null);
+                                toast(context, '${b.nama} dikeluarkan dari ${sup.nama}');
+                              },
+                            )
+                          : const Tooltip(
+                              message: 'Dari riwayat pembelian',
+                              child: Icon(Icons.history, size: 18, color: AppColors.muted),
+                            )),
+                  ]),
+              ],
+            ),
+          ]),
+        ),
+      ),
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup'))],
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/models.dart';
@@ -6,9 +8,9 @@ import '../models/models.dart';
 String pesanErrorSales(Object e) {
   if (e is PostgrestException) {
     // Tabel atau fungsi belum dibuat di Supabase.
-    if (const {'PGRST205', '42P01', 'PGRST202'}.contains(e.code)) {
-      return 'Database belum diperbarui. Jalankan (ulang) isi supabase/jalankan_semua.sql '
-          'di SQL Editor Supabase.';
+    if (const {'PGRST200', 'PGRST205', '42P01', '42703', 'PGRST202'}.contains(e.code)) {
+      return 'Database belum diperbarui. Jalankan supabase/perbaikan_skema.sql lalu '
+          'supabase/jalankan_semua.sql di SQL Editor Supabase.';
     }
     return e.message;
   }
@@ -16,7 +18,7 @@ String pesanErrorSales(Object e) {
 }
 
 /// Akses tabel kunjungan, kunjungan_aktivitas, pesanan_sales, dan
-/// pesanan_sales_item di Supabase (lihat supabase/sales.sql). Data kunjungan &
+/// pesanan_penjualan_item di Supabase (lihat supabase/sales.sql). Data kunjungan &
 /// pesanan masuk dari aplikasi Android sales; website membacanya dan admin
 /// memproses pesanan menjadi penjualan.
 class SalesRepo {
@@ -41,12 +43,21 @@ class SalesRepo {
   }
 
   Future<List<Kunjungan>> semuaKunjungan() async {
-    final rows = await _semua('kunjungan', '*, kunjungan_aktivitas(*)', 'check_in');
+    // Nama sales & outlet diambil lewat FOREIGN KEY (sales_id -> pengguna,
+    // kode_pelanggan -> pelanggan), tidak disalin ke tabel kunjungan.
+    final rows = await _semua(
+        'kunjungan', '*, salesman(nama), pelanggan(nama, daerah), kunjungan_aktivitas(*)', 'check_in');
     return rows.map(_kunjungan).toList();
   }
 
   Future<List<PesananSales>> semuaPesanan() async {
-    final rows = await _semua('pesanan_sales', '*, pesanan_sales_item(*)', 'tanggal');
+    // Nama salesman, pemroses, outlet & barang diambil lewat FOREIGN KEY; nomor
+    // pengirimannya dari penjualan.kode_pesanan (relasi balik).
+    final rows = await _semua(
+        'pesanan_penjualan',
+        '*, salesman(nama), pengguna(nama), pelanggan(nama, daerah), penjualan(kode), '
+            'pesanan_penjualan_item(*, barang(nama, satuan))',
+        'tanggal');
     return rows.map(_pesanan).toList();
   }
 
@@ -59,7 +70,14 @@ class SalesRepo {
     double? lat,
     double? lng,
     String catatan = '',
+    required Uint8List fotoToko,
+    required Uint8List fotoSelfie,
   }) async {
+    // Foto diunggah dulu ke folder milik akun ini, lalu lokasinya disimpan
+    // bersama kunjungan. Database menolak check-in tanpa kedua foto.
+    final waktu = DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[^0-9]'), '').substring(0, 14);
+    final toko = await _unggahFoto(fotoToko, '${waktu}_toko.jpg');
+    final selfie = await _unggahFoto(fotoSelfie, '${waktu}_selfie.jpg');
     final kode = await _db.rpc('check_in_kunjungan', params: {
       'p_outlet': outlet,
       'p_kode_pelanggan': kodePelanggan,
@@ -67,22 +85,42 @@ class SalesRepo {
       'p_lat': lat,
       'p_lng': lng,
       'p_catatan': catatan,
+      'p_foto_toko': toko,
+      'p_foto_selfie': selfie,
     });
     return kode as String;
   }
+
+  static const bucketFoto = 'foto-kunjungan';
+
+  Future<String> _unggahFoto(Uint8List data, String nama) async {
+    final path = '${_db.auth.currentUser!.id}/$nama';
+    await _db.storage
+        .from(bucketFoto)
+        .uploadBinary(path, data, fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true));
+    return path;
+  }
+
+  /// Isi file foto kunjungan (hanya Owner/Admin dan pemilik foto yang boleh).
+  Future<Uint8List> unduhFoto(String path) => _db.storage.from(bucketFoto).download(path);
 
   Future<void> checkOut(String kode, {double? lat, double? lng, String catatan = ''}) => _db.rpc(
       'check_out_kunjungan',
       params: {'p_kode': kode, 'p_lat': lat, 'p_lng': lng, 'p_catatan': catatan});
 
+  /// Owner/Admin menutup kunjungan sales tanpa syarat jarak (lihat sales.sql).
+  Future<void> bantuCheckOut(String kode, {String alasan = ''}) =>
+      _db.rpc('bantu_check_out_kunjungan', params: {'p_kode': kode, 'p_alasan': alasan});
+
   Future<void> tambahAktivitas(String kode, String keterangan) =>
       _db.rpc('tambah_aktivitas_kunjungan', params: {'p_kode': kode, 'p_keterangan': keterangan});
 
   /// Menyimpan pesanan baru; mengembalikan nomor pesanan dari database.
-  Future<String> simpanPesanan(PesananSales p) async {
-    final kode = await _db.rpc('simpan_pesanan_sales', params: {
+  /// [kodePelanggan] = kode outlet; kalau null database mencarinya dari nama.
+  Future<String> simpanPesanan(PesananSales p, {String? kodePelanggan}) async {
+    final kode = await _db.rpc('simpan_pesanan_penjualan', params: {
       'p_outlet': p.outlet,
-      'p_daerah': p.daerah,
+      'p_kode_pelanggan': kodePelanggan,
       'p_catatan': p.catatan,
       'p_kode_kunjungan': p.kodeKunjungan,
       'p_diskon': p.diskon,
@@ -100,12 +138,15 @@ class SalesRepo {
     return kode as String;
   }
 
+  /// Id akun yang login; disimpan di diproses_oleh (FOREIGN KEY ke pengguna).
+  String? get _idSaya => _db.auth.currentUser?.id;
+
   /// Mengambil pesanan untuk diproses: hanya berhasil kalau statusnya masih
   /// "Baru", jadi dua admin tidak bisa memproses pesanan yang sama.
   Future<bool> klaimPesanan(String kode, String oleh) async {
     final rows = await _db
-        .from('pesanan_sales')
-        .update({'status': 'Diproses', 'diproses_oleh': oleh})
+        .from('pesanan_penjualan')
+        .update({'status': 'Diproses', 'diproses_oleh': _idSaya})
         .eq('kode', kode)
         .eq('status', 'Baru')
         .select('kode');
@@ -114,16 +155,13 @@ class SalesRepo {
 
   /// Mengembalikan pesanan ke "Baru" kalau pembuatan penjualannya gagal.
   Future<void> kembalikanKeBaru(String kode) =>
-      _db.from('pesanan_sales').update({'status': 'Baru', 'diproses_oleh': null}).eq('kode', kode);
-
-  Future<void> isiKodePenjualan(String kode, String kodePenjualan) =>
-      _db.from('pesanan_sales').update({'kode_penjualan': kodePenjualan}).eq('kode', kode);
+      _db.from('pesanan_penjualan').update({'status': 'Baru', 'diproses_oleh': null}).eq('kode', kode);
 
   /// Membatalkan pesanan yang masih "Baru"; false kalau statusnya sudah berubah.
   Future<bool> batalkanPesanan(String kode, String oleh) async {
     final rows = await _db
-        .from('pesanan_sales')
-        .update({'status': 'Dibatalkan', 'diproses_oleh': oleh})
+        .from('pesanan_penjualan')
+        .update({'status': 'Dibatalkan', 'diproses_oleh': _idSaya})
         .eq('kode', kode)
         .eq('status', 'Baru')
         .select('kode');
@@ -131,16 +169,60 @@ class SalesRepo {
   }
 
   static DateTime _waktu(Object? v) => DateTime.parse(v as String).toLocal();
+
+  /// Kode dari relasi balik (`penjualan(kode)`), yang bisa berupa objek atau daftar.
+  static String? _kodeTerkait(Object? v) {
+    if (v is Map) return v['kode'] as String?;
+    if (v is List && v.isNotEmpty) return (v.first as Map)['kode'] as String?;
+    return null;
+  }
+
+  // ------------------------------------------------------------- Salesman
+  Future<List<Salesman>> semuaSalesman() async {
+    final rows = await _db.from('salesman').select('*, pengguna(email)').order('kode');
+    return [
+      for (final m in rows)
+        Salesman(
+          kode: m['kode'] as String,
+          nama: m['nama'] as String,
+          telepon: (m['telepon'] as String?) ?? '',
+          alamat: (m['alamat'] as String?) ?? '',
+          daerah: (m['daerah'] as String?) ?? '',
+          aktif: (m['aktif'] as bool?) ?? true,
+          idPengguna: m['id_pengguna'] as String?,
+          email: ((m['pengguna'] as Map?)?['email'] as String?) ?? '',
+        ),
+    ];
+  }
+
+  /// Menyimpan perubahan data salesman (atau menambah salesman baru).
+  Future<void> simpanSalesman(Salesman s, {bool baru = false}) async {
+    final data = {
+      'nama': s.nama,
+      'telepon': s.telepon,
+      'alamat': s.alamat,
+      'daerah': s.daerah,
+      'aktif': s.aktif,
+    };
+    if (baru) {
+      await _db.from('salesman').insert({'kode': s.kode, ...data});
+    } else {
+      await _db.from('salesman').update(data).eq('kode', s.kode);
+    }
+  }
+
+  /// Kolom dari hasil JOIN, mis. `pengguna(nama)`; '-' kalau kosong (akun dihapus).
+  static String _dari(Object? join, String kolom) => ((join as Map?)?[kolom] as String?) ?? '-';
   static double? _angka(Object? v) => (v as num?)?.toDouble();
 
   static Kunjungan _kunjungan(Map<String, dynamic> m) {
-    final akt = [...(m['kunjungan_aktivitas'] as List).cast<Map<String, dynamic>>()]
+    final akt = [...((m['kunjungan_aktivitas'] as List?) ?? const []).cast<Map<String, dynamic>>()]
       ..sort((a, b) => (a['waktu'] as String).compareTo(b['waktu'] as String));
     return Kunjungan(
       kode: m['kode'] as String,
-      sales: m['sales_nama'] as String,
-      outlet: m['outlet'] as String,
-      daerah: (m['daerah'] as String?) ?? '',
+      sales: _dari(m['salesman'], 'nama'),
+      outlet: _dari(m['pelanggan'], 'nama'),
+      daerah: (m['pelanggan'] as Map?)?['daerah'] as String? ?? '',
       checkIn: _waktu(m['check_in']),
       checkOut: m['check_out'] == null ? null : _waktu(m['check_out']),
       latIn: _angka(m['lat_in']),
@@ -148,6 +230,8 @@ class SalesRepo {
       latOut: _angka(m['lat_out']),
       lngOut: _angka(m['lng_out']),
       catatan: (m['catatan'] as String?) ?? '',
+      fotoToko: m['foto_toko'] as String?,
+      fotoSelfie: m['foto_selfie'] as String?,
       aktivitas: [
         for (final a in akt) AktivitasKunjungan(waktu: _waktu(a['waktu']), keterangan: a['keterangan'] as String),
       ],
@@ -155,31 +239,31 @@ class SalesRepo {
   }
 
   static PesananSales _pesanan(Map<String, dynamic> m) {
-    final items = [...(m['pesanan_sales_item'] as List).cast<Map<String, dynamic>>()]
+    final items = [...((m['pesanan_penjualan_item'] as List?) ?? const []).cast<Map<String, dynamic>>()]
       ..sort((a, b) => (a['urutan'] as int).compareTo(b['urutan'] as int));
     return PesananSales(
       kode: m['kode'] as String,
       tanggal: _waktu(m['tanggal']),
-      sales: m['sales_nama'] as String,
-      outlet: m['outlet'] as String,
-      daerah: (m['daerah'] as String?) ?? '',
+      sales: _dari(m['salesman'], 'nama'),
+      outlet: _dari(m['pelanggan'], 'nama'),
+      daerah: (m['pelanggan'] as Map?)?['daerah'] as String? ?? '',
       status: m['status'] as String,
       catatan: (m['catatan'] as String?) ?? '',
       diskon: (m['diskon'] as num?)?.toDouble() ?? 0,
       kodeKunjungan: m['kode_kunjungan'] as String?,
-      kodePenjualan: m['kode_penjualan'] as String?,
-      diprosesOleh: m['diproses_oleh'] as String?,
+      kodePenjualan: _kodeTerkait(m['penjualan']),
+      diprosesOleh: m['diproses_oleh'] == null ? null : _dari(m['pengguna'], 'nama'),
       items: [
         for (final i in items)
           ItemTransaksi(
             kodeBarang: i['kode_barang'] as String,
-            namaBarang: i['nama_barang'] as String,
+            namaBarang: _dari(i['barang'], 'nama'),
             satuan: i['satuan'] as String,
             qty: i['qty'] as int,
             harga: (i['harga'] as num).toDouble(),
             diskon: (i['diskon'] as num?)?.toDouble() ?? 0,
             isi: (i['isi'] as int?) ?? 1,
-            satuanDasar: (i['satuan_dasar'] as String?)?.isEmpty ?? true ? null : i['satuan_dasar'] as String,
+            satuanDasar: (i['barang'] as Map?)?['satuan'] as String?,
           ),
       ],
     );

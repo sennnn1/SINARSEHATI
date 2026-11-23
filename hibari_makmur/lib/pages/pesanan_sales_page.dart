@@ -251,11 +251,12 @@ Future<void> bukaDetailPesanan(BuildContext context, PesananSales p) async {
 Future<void> prosesPesananDialog(BuildContext context, PesananSales p) async {
   final s = AppScope.read(context);
   final oleh = AuthScope.read(context).user?.nama ?? '-';
-  final statusBayar = await showDialog<String>(context: context, builder: (_) => _ProsesPesananDialog(p: p));
-  if (statusBayar == null || !context.mounted) return;
-  final err = await s.prosesPesanan(p, statusBayar: statusBayar, oleh: oleh);
+  final hasil = await showDialog<({String status, DateTime? jatuhTempo})>(
+      context: context, builder: (_) => _ProsesPesananDialog(p: p));
+  if (hasil == null || !context.mounted) return;
+  final err = await s.prosesPesanan(p, statusBayar: hasil.status, oleh: oleh, jatuhTempo: hasil.jatuhTempo);
   if (!context.mounted) return;
-  toast(context, err ?? 'Pesanan ${p.kode} diproses menjadi penjualan ${p.kodePenjualan}', error: err != null);
+  toast(context, err ?? 'Pesanan ${p.kode} dikirim sebagai penjualan ${p.kodePenjualan}', error: err != null);
 }
 
 Future<void> batalkanPesananDialog(BuildContext context, PesananSales p) async {
@@ -301,6 +302,7 @@ class _ProsesPesananDialog extends StatefulWidget {
 
 class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
   String statusBayar = 'Lunas';
+  DateTime jatuhTempo = DateUtils.dateOnly(DateTime.now()).add(const Duration(days: 30));
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +320,7 @@ class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
             children: [
               Text(
                 'Pesanan ${p.sales} untuk ${p.outlet} (${p.items.length} barang, ${rupiah(p.total)}) '
-                'akan dibuat menjadi transaksi penjualan dan stok barang berkurang.',
+                'akan dikirim sebagai transaksi penjualan (nomor pesanan ikut dicatat) dan stok barang berkurang.',
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
@@ -330,6 +332,14 @@ class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
                 ],
                 onChanged: (v) => setState(() => statusBayar = v ?? 'Lunas'),
               ),
+              if (statusBayar != 'Lunas') ...[
+                const SizedBox(height: 14),
+                DateField(
+                  label: 'Jatuh Tempo',
+                  value: jatuhTempo,
+                  onChanged: (d) => setState(() => jatuhTempo = d),
+                ),
+              ],
               if (kurang.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 Container(
@@ -362,9 +372,11 @@ class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
         FilledButton.icon(
-          onPressed: kurang.isEmpty ? () => Navigator.pop(context, statusBayar) : null,
-          icon: const Icon(Icons.check, size: 18),
-          label: const Text('Proses jadi Penjualan'),
+          onPressed: kurang.isEmpty
+              ? () => Navigator.pop(context, (status: statusBayar, jatuhTempo: statusBayar == 'Lunas' ? null : jatuhTempo))
+              : null,
+          icon: const Icon(Icons.local_shipping_outlined, size: 18),
+          label: const Text('Kirim / Proses jadi Penjualan'),
         ),
       ],
     );

@@ -29,7 +29,8 @@ class BarangRepo {
   /// yang baru saja berubah karena transaksi kasir lain.
   Future<void> simpan(Barang b, {String? kodeLama, bool baru = false}) async {
     if (baru) {
-      await _tabel.insert({..._keMap(b), 'stok': b.stok});
+      // HPP awal barang baru = harga belinya; selanjutnya dihitung database saat pembelian.
+      await _tabel.insert({..._keMap(b), 'stok': b.stok, 'hpp_rata': b.hargaBeli});
     } else {
       await _tabel.update(_keMap(b)).eq('kode', kodeLama ?? b.kode);
     }
@@ -50,6 +51,9 @@ class BarangRepo {
         hargaJual: (m['harga_jual'] as num).toDouble(),
         isiKotak: (m['isi_kotak'] as int?) ?? 0,
         isiDus: (m['isi_dus'] as int?) ?? 0,
+        hppRata: (m['hpp_rata'] as num?)?.toDouble() ?? 0,
+        garansiBulan: (m['garansi_bulan'] as int?) ?? 12,
+        kodeSupplier: m['kode_supplier'] as String?,
       );
 
   static Map<String, dynamic> _keMap(Barang b) => {
@@ -62,5 +66,7 @@ class BarangRepo {
         'harga_jual': b.hargaJual,
         'isi_kotak': b.isiKotak,
         'isi_dus': b.isiDus,
+        'garansi_bulan': b.garansiBulan,
+        'kode_supplier': b.kodeSupplier,
       };
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -19,6 +20,10 @@ String _koordinat(double? lat, double? lng) =>
 class KunjunganSalesPage extends StatefulWidget {
   const KunjunganSalesPage({super.key});
 
+  /// Check-in / check-out hanya dari aplikasi Android sales; website hanya
+  /// memantau. (Fungsi & database check-in tetap dipakai aplikasi Android.)
+  static bool tampilkanCheckIn = !kIsWeb;
+
   @override
   State<KunjunganSalesPage> createState() => _KunjunganSalesPageState();
 }
@@ -26,10 +31,8 @@ class KunjunganSalesPage extends StatefulWidget {
 class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
   static const semuaSales = 'Semua Sales';
 
-  late DateTimeRange rentang = () {
-    final hariIni = DateUtils.dateOnly(DateTime.now());
-    return DateTimeRange(start: hariIni.subtract(const Duration(days: 29)), end: hariIni);
-  }();
+  // Bawaan: 1 minggu terakhir; tanggal lain dipilih lewat tombol kalender.
+  late DateTimeRange rentang = RentangTanggalBar.presetMingguan()['1 Minggu']!;
   String sales = semuaSales;
   String status = 'Semua';
   String cari = '';
@@ -40,7 +43,9 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
     final user = AuthScope.of(context).user;
     // Sales hanya melihat kunjungannya sendiri; check-in juga untuk Owner (uji coba).
     final lihatSemua = user?.role != 'Sales';
-    final bisaKunjungan = user != null && (user.role == 'Sales' || user.role == 'Owner');
+    final bisaKunjungan = KunjunganSalesPage.tampilkanCheckIn &&
+        user != null &&
+        (user.role == 'Sales' || user.role == 'Owner');
     final sumber = lihatSemua ? s.kunjungan : s.kunjungan.where((k) => k.sales == user?.nama).toList();
     final daftarSales = {for (final k in sumber) k.sales}.toList()..sort();
     if (sales != semuaSales && !daftarSales.contains(sales)) sales = semuaSales;
@@ -60,12 +65,6 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
             .toList()
           ..sort((a, b) => b.checkIn.compareTo(a.checkIn));
 
-    final selesai = data.where((k) => k.durasi != null).toList();
-    final rata = selesai.isEmpty
-        ? null
-        : Duration(
-            minutes: (selesai.fold<int>(0, (a, k) => a + k.durasi!.inMinutes) / selesai.length).round(),
-          );
     final perluCek = data.where((k) => k.peringatan.isNotEmpty).length;
     final salesAktif = {for (final k in data) k.sales}.length;
 
@@ -142,7 +141,11 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
           runSpacing: 12,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            RentangTanggalBar(value: rentang, onChanged: (r) => setState(() => rentang = r)),
+            RentangTanggalBar(
+              value: rentang,
+              presets: RentangTanggalBar.presetMingguan(),
+              onChanged: (r) => setState(() => rentang = r),
+            ),
             if (lihatSemua)
               FilterDropdown(
                 width: 190,
@@ -169,9 +172,9 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
             ),
             StatTile(label: 'Sales Aktif', value: '$salesAktif sales', icon: Icons.badge_outlined),
             StatTile(
-              label: 'Rata-rata Durasi',
-              value: teksDurasi(rata),
-              icon: Icons.timer_outlined,
+              label: 'Outlet Dikunjungi',
+              value: '${{for (final k in data) k.outlet}.length} outlet',
+              icon: Icons.storefront_outlined,
               color: AppColors.brand,
             ),
             StatTile(
@@ -217,12 +220,32 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
                       sel('${i + 1}'),
                       sel(tgl(k.checkIn)),
                       sel(k.sales),
-                      selPanjang(k.outlet, lebar: 220),
+                      // Tekan nama toko untuk melihat foto toko & selfie sales saat check-in.
+                      DataCell(
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(
+                            k.adaFoto ? Icons.photo_camera_outlined : Icons.storefront_outlined,
+                            size: 16,
+                            color: k.adaFoto ? AppColors.brand : AppColors.muted,
+                          ),
+                          const SizedBox(width: 6),
+                          SizedBox(
+                            width: 200,
+                            child: Text(
+                              k.outlet,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: AppColors.brand, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ]),
+                        onTap: () => showDialog(context: context, builder: (_) => FotoKunjunganDialog(k: k)),
+                      ),
                       sel(jam(k.checkIn)),
                       sel(k.checkOut == null ? '-' : jam(k.checkOut!)),
                       sel(teksDurasi(k.durasi)),
                       DataCell(StatusBadge(k.status)),
-                      DataCell(
+                      DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
                         AksiButton(
                           icon: Icons.visibility_outlined,
                           tooltip: 'Detail Kunjungan',
@@ -231,7 +254,15 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
                             builder: (_) => DetailKunjunganDialog(k: k),
                           ),
                         ),
-                      ),
+                        // Owner/Admin membantu check-out sales yang sudah jauh dari outlet.
+                        if (lihatSemua && k.berlangsung)
+                          AksiButton(
+                            icon: Icons.logout_rounded,
+                            tooltip: 'Bantu Check-out (tanpa batas radius)',
+                            color: AppColors.orange,
+                            onPressed: () => _bantuCheckOut(context, k, user!.nama),
+                          ),
+                      ])),
                     ],
                   );
                 },
@@ -250,7 +281,6 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
                 kol('Sales'),
                 kol('Kunjungan', angka: true),
                 kol('Outlet Berbeda', angka: true),
-                kol('Rata-rata Durasi'),
                 kol('Perlu Dicek', angka: true),
               ],
               rows: [
@@ -260,7 +290,6 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
                       sel(e.key, bold: true),
                       sel('${e.value.length}'),
                       sel('${{for (final k in e.value) k.outlet}.length}'),
-                      sel(teksDurasi(_rataDurasi(e.value))),
                       sel(
                         '${e.value.where((k) => k.peringatan.isNotEmpty).length}',
                         color: e.value.any((k) => k.peringatan.isNotEmpty) ? AppColors.orange : null,
@@ -275,12 +304,42 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
     );
   }
 
-  static Duration? _rataDurasi(List<Kunjungan> list) {
-    final selesai = list.where((k) => k.durasi != null).toList();
-    if (selesai.isEmpty) return null;
-    return Duration(
-      minutes: (selesai.fold<int>(0, (a, k) => a + k.durasi!.inMinutes) / selesai.length).round(),
+  Future<void> _bantuCheckOut(BuildContext context, Kunjungan k, String oleh) async {
+    final alasan = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Bantu Check-out ${k.kode}'),
+        content: SizedBox(
+          width: 420,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${k.sales} di ${k.outlet}, check-in ${jam(k.checkIn)}.'),
+            const SizedBox(height: 8),
+            const Text(
+              'Kunjungan ditutup sekarang tanpa cek jarak ke outlet. Kunjungan diberi catatan '
+              '"dibantu check-out" supaya tetap bisa dicek.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: alasan,
+              decoration:
+                  const InputDecoration(labelText: 'Alasan', hintText: 'mis. sales lupa check-out, sudah 10 km'),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Check-out')),
+        ],
+      ),
     );
+    final teks = alasan.text.trim();
+    alasan.dispose();
+    if (ok != true || !context.mounted) return;
+    final e = await AppScope.read(context).bantuCheckOut(k, oleh: oleh, alasan: teks);
+    if (!context.mounted) return;
+    toast(context, e ?? 'Kunjungan ${k.kode} sudah di-check-out', error: e != null);
   }
 }
 
@@ -331,6 +390,12 @@ class DetailKunjunganDialog extends StatelessWidget {
               ),
               info('Durasi', Text(teksDurasi(k.durasi))),
               info('Status', StatusBadge(k.status)),
+              const SizedBox(height: 12),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: FotoKunjungan(path: k.fotoToko, label: 'Foto Toko')),
+                const SizedBox(width: 12),
+                Expanded(child: FotoKunjungan(path: k.fotoSelfie, label: 'Foto Selfie')),
+              ]),
               if (peringatan.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Container(

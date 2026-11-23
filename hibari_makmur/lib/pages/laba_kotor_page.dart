@@ -56,7 +56,7 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
       final d = perDaerah.putIfAbsent(namaDaerah, () => _Rekap(namaDaerah));
       d.transaksi++;
       for (final i in t.items) {
-        final hpp = i.qty * i.hargaPokok;
+        final hpp = t.hppItem(i);
         if (i.hargaPokok <= 0) tanpaHpp++;
         final kat = kategoriBarang[i.kodeBarang] ?? 'Lainnya';
         for (final r in [
@@ -65,9 +65,9 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
           p,
           d,
         ]) {
-          r.penjualan += t.porsiTotal(i);
+          r.penjualan += t.porsiBersih(i);
           r.hpp += hpp;
-          r.qty += i.qtyDasar;
+          r.qty += t.qtyDasarBersih(i);
         }
       }
     }

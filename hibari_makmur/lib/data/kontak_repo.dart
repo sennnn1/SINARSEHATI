@@ -34,6 +34,7 @@ class KontakRepo {
         daerah: (m['daerah'] as String?) ?? '',
         lat: (m['lat'] as num?)?.toDouble(),
         lng: (m['lng'] as num?)?.toDouble(),
+        termin: (m['termin'] as int?) ?? 0,
       );
 
   /// Titik lokasi hanya ada di tabel pelanggan (supplier tidak punya kolomnya).
@@ -43,6 +44,7 @@ class KontakRepo {
         'telepon': k.telepon,
         'alamat': k.alamat,
         'daerah': k.daerah,
+        'termin': k.termin,
         if (tabel == 'pelanggan') ...{'lat': k.lat, 'lng': k.lng},
       };
 }

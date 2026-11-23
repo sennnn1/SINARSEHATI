@@ -1,18 +1,44 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hibari_makmur/auth/demo_auth_service.dart';
 import 'package:hibari_makmur/data/app_state.dart';
 import 'package:hibari_makmur/main.dart';
 import 'package:hibari_makmur/models/models.dart';
+import 'package:hibari_makmur/pages/kunjungan_aksi.dart';
+import 'package:hibari_makmur/pages/kunjungan_sales_page.dart';
 import 'package:hibari_makmur/shell.dart';
 import 'package:hibari_makmur/utils/lokasi.dart';
+
+/// Gambar PNG 1x1 piksel sebagai pengganti foto kamera di tes.
+final _foto = Uint8List.fromList(const [
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, //
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+  0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+  0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+  0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
+
+/// Mengambil foto toko & selfie di dialog check-in (kamera dipalsukan).
+Future<void> _ambilFoto(WidgetTester tester) async {
+  for (final t in ['Ambil Foto Toko', 'Ambil Foto Selfie']) {
+    await tester.ensureVisible(find.text(t));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t));
+    await tester.pumpAndSettle();
+  }
+}
 
 Future<AppState> _bukaApp(WidgetTester tester, String email) async {
   tester.view.physicalSize = const Size(1600, 1100);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   // GPS tidak ada di tes, jadi lokasinya dipalsukan.
-  final state = AppState()..ambilLokasi = () async => const Koordinat(5.5483, 95.3238, akurasi: 10);
+  final state = AppState()
+    ..ambilLokasi = (() async => const Koordinat(5.5483, 95.3238, akurasi: 10))
+    // Kamera juga tidak ada di tes.
+    ..ambilFoto = (({required bool selfie}) async => _foto);
   final auth = DemoAuthService(state, jeda: Duration.zero);
   await auth.login(email, DemoAuthService.passwordDemo);
   await tester.pumpWidget(SinarSehatiApp(state: state, auth: auth));
@@ -155,13 +181,13 @@ void main() {
     await tester.tap(find.text('Proses'));
     await tester.pumpAndSettle();
     expect(find.text('Status Pembayaran'), findsOneWidget);
-    await tester.tap(find.text('Proses jadi Penjualan'));
+    await tester.tap(find.text('Kirim / Proses jadi Penjualan'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
     expect(state.penjualan, hasLength(1));
     expect(state.pesananSales.where((p) => p.baru), hasLength(1));
-    expect(find.textContaining('diproses menjadi penjualan PJ00001'), findsOneWidget);
+    expect(find.textContaining('dikirim sebagai penjualan PJ00001'), findsOneWidget);
   });
 
   testWidgets('Halaman Kunjungan Sales menandai kunjungan yang perlu dicek', (tester) async {
@@ -180,11 +206,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('Check-in dalam radius outlet, aktivitas, dan check-out setelah 30 menit', () async {
+  test('Check-in dalam radius outlet, aktivitas, dan check-out setelah 10 menit', () async {
     final s = AppState();
     const dekat = Koordinat(5.5486, 95.3240); // sekitar 40 m dari TOKO MAJU
     expect(s.kunjunganAktif('Budi Sales'), isNull);
-    expect(await s.checkIn(sales: 'Budi Sales', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
+    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi Sales', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
         isNull);
     final k = s.kunjunganAktif('Budi Sales')!;
     expect(k.kode, 'KJ00005');
@@ -193,17 +219,17 @@ void main() {
     expect(k.latIn, 5.5486);
 
     // Satu sales hanya boleh punya satu kunjungan berjalan.
-    expect(await s.checkIn(sales: 'Budi Sales', outlet: 'KO FENDY', kodePelanggan: 'PLG005', lokasi: dekat),
+    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi Sales', outlet: 'KO FENDY', kodePelanggan: 'PLG005', lokasi: dekat),
         contains('belum check-out'));
 
     expect(await s.tambahAktivitas(k, 'Cek stok'), isNull);
     expect(k.aktivitas.single.keterangan, 'Cek stok');
 
-    // Belum 30 menit: check-out ditolak.
-    expect(await s.checkOut(k, lokasi: dekat), contains('30 menit'));
+    // Belum 10 menit: check-out ditolak.
+    expect(await s.checkOut(k, lokasi: dekat), contains('10 menit'));
     expect(k.berlangsung, isTrue);
-    expect(k.sisaSebelumCheckOut(), greaterThan(const Duration(minutes: 29)));
-    expect(k.sisaSebelumCheckOut(k.checkIn.add(const Duration(minutes: 31))), Duration.zero);
+    expect(k.sisaSebelumCheckOut(), greaterThan(const Duration(minutes: 9)));
+    expect(k.sisaSebelumCheckOut(k.checkIn.add(const Duration(minutes: 11))), Duration.zero);
 
     // Kunjungan Rina di demo sudah berjalan 45 menit: boleh check-out.
     final rina = s.kunjunganAktif('Rina Lestari')!;
@@ -218,16 +244,16 @@ void main() {
   test('Check-in ditolak di luar radius 100 m, tanpa GPS, atau outlet tanpa titik', () async {
     final s = AppState();
     // Sekitar 1,6 km dari TOKO MAJU.
-    expect(await s.checkIn(sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001',
+    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001',
             lokasi: const Koordinat(5.5627, 95.3238)),
         allOf(contains('radius 100 m'), contains('m dari TOKO MAJU')));
-    expect(await s.checkIn(sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001'), contains('GPS wajib'));
+    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001'), contains('GPS wajib'));
     // BANGUN JAYA belum punya titik lokasi.
-    expect(await s.checkIn(sales: 'Budi', outlet: 'BANGUN JAYA', kodePelanggan: 'PLG002',
+    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi', outlet: 'BANGUN JAYA', kodePelanggan: 'PLG002',
             lokasi: const Koordinat(3.59, 98.67)),
         contains('belum punya titik lokasi'));
     // Nama outlet yang sudah terdaftar tidak boleh didaftarkan ulang sebagai outlet baru.
-    expect(await s.checkIn(sales: 'Budi', outlet: 'toko maju', lokasi: const Koordinat(5.5483, 95.3238)),
+    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi', outlet: 'toko maju', lokasi: const Koordinat(5.5483, 95.3238)),
         contains('sudah terdaftar'));
     expect(s.kunjunganAktif('Budi'), isNull);
   });
@@ -306,6 +332,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Check-in Kunjungan')); // menutup daftar saran, bukan dialog
     await tester.pumpAndSettle();
+    await _ambilFoto(tester);
+    await tester.ensureVisible(find.text('Check-in').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Check-in').last);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -334,6 +363,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Check-in Kunjungan')); // menutup daftar saran, bukan dialog
     await tester.pumpAndSettle();
+    await _ambilFoto(tester);
+    await tester.ensureVisible(find.text('Check-in').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Check-in').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('GPS wajib'), findsOneWidget);
@@ -354,23 +386,26 @@ void main() {
     await tester.tap(find.text('Check-in Kunjungan'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Terlalu jauh'), findsOneWidget);
+    await _ambilFoto(tester);
+    await tester.ensureVisible(find.text('Check-in').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Check-in').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('radius 100 m dari outlet'), findsWidgets);
     expect(state.kunjunganAktif('Rina Lestari'), isNull);
   });
 
-  testWidgets('Tombol check-out baru aktif setelah 30 menit', (tester) async {
+  testWidgets('Tombol check-out baru aktif setelah 10 menit', (tester) async {
     final state = await _bukaApp(tester, 'sales@sinarsehati.id');
     await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
-    await state.checkIn(
+    await state.checkIn(fotoToko: _foto, fotoSelfie: _foto, 
         sales: 'Rina Lestari', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: const Koordinat(5.5483, 95.3238));
     tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
     await tester.pumpAndSettle();
 
     final tombol = find.ancestor(
         of: find.textContaining('menit lagi'), matching: find.bySubtype<ButtonStyleButton>());
-    expect(find.text('Check-out (30 menit lagi)'), findsOneWidget);
+    expect(find.text('Check-out (10 menit lagi)'), findsOneWidget);
     expect(tester.widget<ButtonStyleButton>(tombol).onPressed, isNull);
   });
 
@@ -504,11 +539,65 @@ void main() {
     await tester.tap(find.text('Jadikan lokasi saya titik outlet ini'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Jarak ke outlet: 0 m'), findsOneWidget);
+    await _ambilFoto(tester);
+    await tester.ensureVisible(find.text('Check-in').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Check-in').last);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
     expect(state.cariKontak(false, 'BANGUN JAYA')!.lat, 5.5483);
     expect(state.kunjunganAktif('Rina Lestari')!.outlet, 'BANGUN JAYA');
+  });
+
+  test('Check-in ditolak tanpa foto toko atau selfie', () async {
+    final s = AppState();
+    final aktif = s.kunjunganAktif('Rina Lestari');
+    if (aktif != null) await s.checkOut(aktif);
+    const dekat = Koordinat(5.5486, 95.3240);
+    expect(await s.checkIn(sales: 'Rina Lestari', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
+        contains('foto toko'));
+    expect(
+        await s.checkIn(
+            fotoToko: _foto, sales: 'Rina Lestari', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
+        contains('foto selfie'));
+    expect(
+        await s.checkIn(
+            fotoToko: _foto,
+            fotoSelfie: _foto,
+            sales: 'Rina Lestari',
+            outlet: 'TOKO MAJU',
+            kodePelanggan: 'PLG001',
+            lokasi: dekat),
+        isNull);
+    final k = s.kunjunganAktif('Rina Lestari')!;
+    expect(k.adaFoto, isTrue);
+    expect(await s.unduhFotoKunjungan(k.fotoToko!), _foto);
+  });
+
+  testWidgets('Web: tidak ada Check-in; tekan nama toko menampilkan foto', (tester) async {
+    KunjunganSalesPage.tampilkanCheckIn = false;
+    addTearDown(() => KunjunganSalesPage.tampilkanCheckIn = true);
+    final state = await _bukaApp(tester, 'owner@sinarsehati.id');
+    await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
+    await state.checkIn(
+        fotoToko: _foto,
+        fotoSelfie: _foto,
+        sales: 'Rina Lestari',
+        outlet: 'TOKO MAJU',
+        kodePelanggan: 'PLG001',
+        lokasi: const Koordinat(5.5483, 95.3238));
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
+    await tester.pumpAndSettle();
+    expect(find.text('Kunjungan Saya'), findsNothing);
+    expect(find.text('Check-in'), findsNothing);
+
+    await tester.tap(find.text('TOKO MAJU').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(FotoKunjunganDialog), findsOneWidget);
+    expect(find.text('Foto Toko'), findsOneWidget);
+    expect(find.text('Foto Selfie Sales'), findsOneWidget);
+    expect(find.byType(Image), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
   });
 }

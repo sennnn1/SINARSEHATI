@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,7 @@ import 'kontak_repo.dart';
 import 'pengaturan_repo.dart';
 import 'pengguna_repo.dart';
 import 'sales_repo.dart';
+import '../utils/foto.dart';
 import '../utils/lokasi.dart';
 import 'transaksi_repo.dart';
 import '../utils/format.dart';
@@ -49,10 +51,13 @@ class AppState extends ChangeNotifier {
   final List<Kontak> pelanggan = [];
   final List<Transaksi> penjualan = [];
   final List<Transaksi> pembelian = [];
+  final List<Retur> retur = [];
   final List<Pengguna> pengguna = [];
   final List<MutasiStok> mutasi = [];
   final List<Kunjungan> kunjungan = [];
   final List<PesananSales> pesananSales = [];
+  final List<PesananPembelian> pesananPembelian = [];
+  final List<Salesman> salesman = [];
   final List<Biaya> biaya = [];
   ProfilToko profil = ProfilToko(nama: '', alamat: '', telepon: '', email: '');
   PengaturanFaktur faktur = PengaturanFaktur();
@@ -69,6 +74,9 @@ class AppState extends ChangeNotifier {
   /// Pengambil lokasi GPS untuk check-in/out; diisi di main.dart. Kosong di tes.
   AmbilLokasi? ambilLokasi;
 
+  /// Pengambil foto kamera untuk check-in (null = perangkat tanpa kamera / web).
+  AmbilFoto? ambilFoto;
+
   /// Pesan error saat memuat kunjungan & pesanan sales (mis. sales.sql belum dijalankan).
   String? errorSales;
 
@@ -77,6 +85,13 @@ class AppState extends ChangeNotifier {
 
   /// Pesan error saat memuat transaksi (mis. transaksi.sql belum dijalankan).
   String? errorTransaksi;
+
+  /// Pesan error saat memuat retur (mis. retur.sql belum dijalankan).
+  String? errorRetur;
+
+  /// Pesan error saat memuat salesman / pesanan pembelian (database belum diperbarui).
+  String? errorSalesman;
+  String? errorPesananPembelian;
 
   /// Pesan error saat memuat pelanggan (mis. tabel belum dibuat di Supabase).
   String? errorPelanggan;
@@ -122,6 +137,18 @@ class AppState extends ChangeNotifier {
       errorSales = 'Data kunjungan & pesanan sales belum bisa dimuat. ${pesanErrorSales(e)}';
       debugPrint(errorSales);
     }
+    // Dimuat terpisah supaya daftar salesman tetap tampil walau kunjungan gagal dimuat.
+    try {
+      final sm = await r.semuaSalesman();
+      salesman
+        ..clear()
+        ..addAll(sm);
+      errorSalesman = null;
+    } catch (e) {
+      salesman.clear();
+      errorSalesman = 'Data salesman belum bisa dimuat. ${pesanErrorSales(e)}';
+      debugPrint(errorSalesman);
+    }
     notifyListeners();
   }
 
@@ -149,7 +176,7 @@ class AppState extends ChangeNotifier {
     final r = penggunaRepo;
     if (r == null || p.id == null) return 'Pengguna tidak ditemukan.';
     try {
-      await r.ubah(p.id!, nama: p.nama, role: p.role, aktif: p.aktif);
+      await r.ubah(p.id!, nama: p.nama, role: p.role, aktif: p.aktif, aksesMenu: p.aksesMenu);
     } catch (e) {
       return pesanErrorPengguna(e);
     }
@@ -180,7 +207,41 @@ class AppState extends ChangeNotifier {
       errorTransaksi = 'Data transaksi belum bisa dimuat. ${pesanErrorDb(e)}';
       debugPrint(errorTransaksi);
     }
+    // Dimuat terpisah: retur.sql bisa saja belum dijalankan, transaksi tetap tampil.
+    try {
+      final data = await r.semuaRetur();
+      retur
+        ..clear()
+        ..addAll(data);
+      errorRetur = null;
+    } catch (e) {
+      retur.clear();
+      errorRetur = 'Data retur belum bisa dimuat. ${pesanErrorDb(e)}';
+      debugPrint(errorRetur);
+    }
+    try {
+      final data = await r.semuaPesananPembelian();
+      pesananPembelian
+        ..clear()
+        ..addAll(data);
+      errorPesananPembelian = null;
+    } catch (e) {
+      pesananPembelian.clear();
+      errorPesananPembelian = 'Pesanan pembelian belum bisa dimuat. ${pesanErrorDb(e)}';
+      debugPrint(errorPesananPembelian);
+    }
+    _pasangRetur();
     notifyListeners();
+  }
+
+  /// Menempelkan setiap retur ke faktur asalnya ([Transaksi.retur]).
+  void _pasangRetur() {
+    for (final t in [...penjualan, ...pembelian]) {
+      t.retur.clear();
+    }
+    for (final r in retur) {
+      cariTransaksi(r.kodeTransaksi, penjualan: r.penjualan)?.retur.add(r);
+    }
   }
 
   /// Mengganti daftar supplier dengan isi tabel `supplier` di Supabase.
@@ -292,13 +353,65 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  /// Barang yang perlu diisi ulang. Barang dengan min. stok 0 (belum diatur)
-  /// tidak ikut, supaya notifikasi tidak penuh oleh barang hasil impor Excel.
+  /// Barang yang perlu diisi ulang: stok habis (0 atau kurang), atau stok sudah
+  /// sampai batas min. stok. Yang habis di atas, lalu yang paling dekat habis.
   List<Barang> get stokMenipis =>
-      barang.where((b) => b.minStok > 0 && b.stok <= b.minStok).toList()
-        ..sort((a, b) => (a.stok / max(a.minStok, 1)).compareTo(b.stok / max(b.minStok, 1)));
+      barang.where((b) => b.stok <= 0 || (b.minStok > 0 && b.stok <= b.minStok)).toList()
+        ..sort((a, b) {
+          final c = (a.stok > 0 ? 1 : 0).compareTo(b.stok > 0 ? 1 : 0);
+          if (c != 0) return c;
+          final r = (a.stok / max(a.minStok, 1)).compareTo(b.stok / max(b.minStok, 1));
+          return r != 0 ? r : a.kode.compareTo(b.kode);
+        });
 
   double get nilaiStok => barang.fold(0, (s, b) => s + b.nilaiStok);
+
+  /// Barang yang pernah dibeli / dipesan dari tiap supplier, dari riwayat
+  /// pembelian & pesanan pembelian: kode barang -> nama supplier.
+  Map<String, Set<String>> get supplierPerBarang {
+    final hasil = <String, Set<String>>{};
+    // Supplier utama yang diatur di Data Barang ditaruh paling depan.
+    final namaSupplier = {for (final k in supplier) k.kode: k.nama};
+    for (final b in barang) {
+      final n = namaSupplier[b.kodeSupplier];
+      if (n != null) hasil.putIfAbsent(b.kode, () => <String>{}).add(n);
+    }
+    for (final t in pembelian) {
+      for (final i in t.items) {
+        hasil.putIfAbsent(i.kodeBarang, () => <String>{}).add(t.pihak);
+      }
+    }
+    for (final p in pesananPembelian) {
+      if (p.status == 'Dibatalkan') continue;
+      for (final i in p.items) {
+        hasil.putIfAbsent(i.kodeBarang, () => <String>{}).add(p.supplier);
+      }
+    }
+    return hasil;
+  }
+
+  /// Rekap barang yang dijual [supplier] ke toko: qty dibeli, harga & tanggal
+  /// pembelian terakhir. Urut dari yang paling baru dibeli.
+  List<({String kode, String nama, String satuan, int qty, double hargaTerakhir, DateTime terakhir})>
+      barangDariSupplier(String supplier) {
+    final map = <String, ({String kode, String nama, String satuan, int qty, double hargaTerakhir, DateTime terakhir})>{};
+    final urut = pembelian.where((t) => t.pihak == supplier).toList()
+      ..sort((a, b) => a.tanggal.compareTo(b.tanggal));
+    for (final t in urut) {
+      for (final i in t.items) {
+        final lama = map[i.kodeBarang];
+        map[i.kodeBarang] = (
+          kode: i.kodeBarang,
+          nama: i.namaBarang,
+          satuan: i.satuanDasar,
+          qty: (lama?.qty ?? 0) + i.qtyDasar,
+          hargaTerakhir: i.hargaDasar * (1 - i.diskon / 100),
+          terakhir: t.tanggal,
+        );
+      }
+    }
+    return map.values.toList()..sort((a, b) => b.terakhir.compareTo(a.terakhir));
+  }
 
   /// Menyimpan data barang. Kalau [stokBaru] diisi dan berbeda dari stok
   /// sekarang, stok ikut diubah dan dicatat di kartu stok sebagai penyesuaian.
@@ -398,7 +511,11 @@ class AppState extends ChangeNotifier {
     if (err != null) return err;
     for (final i in t.items) {
       final b = cariBarang(i.kodeBarang)!;
-      i.hargaPokok = b.hargaBeli * i.isi;
+      // HPP rata-rata saat dijual & akhir garansi, sama seperti simpan_transaksi di database.
+      i.hargaPokok = b.hpp * i.isi;
+      i.garansiSampai = b.garansiBulan > 0
+          ? tambahBulan(t.tanggal, b.garansiBulan)
+          : null;
       _ubahStok(b, -i.qtyDasar, 'Penjualan ${t.kode}${_keteranganSatuan(i)}', t.tanggal,
           sinkron: transaksiRepo == null);
     }
@@ -414,13 +531,21 @@ class AppState extends ChangeNotifier {
     for (final i in t.items) {
       final b = cariBarang(i.kodeBarang);
       if (b == null) continue;
-      // Harga beli terakhir per satuan dasar = harga setelah diskon ÷ isi (mis. per Dus ÷ 50).
-      b.hargaBeli = i.hargaBersih / i.isi;
+      // Harga beli terakhir per satuan dasar = harga setelah diskon ÷ isi (mis. per Dus ÷ 50),
+      // sekaligus menghitung ulang HPP rata-rata tertimbang.
+      b.catatPembelian(i.qtyDasar, i.hargaBersih / i.isi);
       i.hargaPokok = i.hargaBersih;
       _ubahStok(b, i.qtyDasar, 'Pembelian ${t.kode}${_keteranganSatuan(i)}', t.tanggal,
           sinkron: transaksiRepo == null);
     }
     pembelian.add(t);
+    // Penerimaan atas pesanan pembelian: pesanannya berstatus Diterima.
+    final pp = cariPesananPembelian(t.kodePesanan);
+    if (pp != null) {
+      pp
+        ..status = 'Diterima'
+        ..kodePembelian = t.kode;
+    }
     notifyListeners();
     return null;
   }
@@ -432,7 +557,7 @@ class AppState extends ChangeNotifier {
     final r = transaksiRepo;
     if (r == null) return null;
     try {
-      t.kode = await r.simpan(t, penjualan: penjualan);
+      t.kode = await r.simpan(t, penjualan: penjualan, kodePihak: cariKontak(!penjualan, t.pihak)?.kode);
       return null;
     } catch (e) {
       return pesanErrorDb(e);
@@ -442,6 +567,9 @@ class AppState extends ChangeNotifier {
   /// Menghapus transaksi dan mengembalikan stok seperti semula.
   /// Mengembalikan pesan error, atau null kalau berhasil.
   Future<String?> hapusTransaksi(Transaksi t, {required bool isPenjualan}) async {
+    if (t.adaRetur) {
+      return '${t.kode} punya retur (${t.retur.map((r) => r.kode).join(', ')}). Hapus returnya dulu.';
+    }
     final r = transaksiRepo;
     if (r != null) {
       try {
@@ -456,6 +584,162 @@ class AppState extends ChangeNotifier {
       _ubahStok(b, isPenjualan ? i.qtyDasar : -i.qtyDasar, 'Batal ${t.kode}', DateTime.now(), sinkron: r == null);
     }
     (isPenjualan ? penjualan : pembelian).remove(t);
+    // Pesanan asalnya dibuka lagi (sama seperti hapus_transaksi di database).
+    if (isPenjualan) {
+      final ps = pesananSales.where((p) => p.kode == t.kodePesanan).firstOrNull;
+      if (ps != null) {
+        ps
+          ..status = 'Baru'
+          ..kodePenjualan = null
+          ..diprosesOleh = null;
+      }
+    } else {
+      final pp = cariPesananPembelian(t.kodePesanan);
+      if (pp != null) {
+        pp
+          ..status = 'Dipesan'
+          ..kodePembelian = null;
+      }
+    }
+    notifyListeners();
+    return null;
+  }
+
+  // ------------------------------------------------------ Pesanan pembelian
+  PesananPembelian? cariPesananPembelian(String? kode) =>
+      kode == null ? null : pesananPembelian.where((p) => p.kode == kode).firstOrNull;
+
+  /// Menyimpan pesanan pembelian baru (stok belum berubah). Dengan Supabase,
+  /// nomor pesanan diganti nomor dari database.
+  Future<String?> simpanPesananPembelian(PesananPembelian p) async {
+    final r = transaksiRepo;
+    if (r != null) {
+      try {
+        p.kode = await r.simpanPesananPembelian(p, kodeSupplier: cariKontak(true, p.supplier)?.kode);
+      } catch (e) {
+        return pesanErrorDb(e);
+      }
+    }
+    pesananPembelian.add(p);
+    notifyListeners();
+    return null;
+  }
+
+  Future<String?> batalkanPesananPembelian(PesananPembelian p) async {
+    if (!p.dipesan) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
+    final r = transaksiRepo;
+    if (r != null) {
+      try {
+        await r.batalkanPesananPembelian(p.kode);
+      } catch (e) {
+        return pesanErrorDb(e);
+      }
+    }
+    p.status = 'Dibatalkan';
+    notifyListeners();
+    return null;
+  }
+
+  // --------------------------------------------------------------- Salesman
+  /// Menyimpan data salesman (telepon, alamat, wilayah, aktif).
+  Future<String?> simpanSalesman(Salesman s, {bool baru = false}) async {
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        await r.simpanSalesman(s, baru: baru);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+    }
+    final i = salesman.indexWhere((e) => e.kode == s.kode);
+    if (i >= 0) {
+      salesman[i] = s;
+    } else {
+      salesman.add(s);
+    }
+    notifyListeners();
+    return null;
+  }
+
+  // ------------------------------------------------------------------ Retur
+  Transaksi? cariTransaksi(String kode, {required bool penjualan}) {
+    for (final t in penjualan ? this.penjualan : pembelian) {
+      if (t.kode == kode) return t;
+    }
+    return null;
+  }
+
+  /// Menyimpan retur untuk faktur [t]. Qty tiap barang tidak boleh melebihi sisa
+  /// yang belum diretur. Nilai per satuan diambil dari faktur (setelah semua diskon).
+  /// Mengembalikan pesan error, atau null kalau berhasil.
+  Future<String?> tambahRetur(Transaksi t, Retur r) async {
+    if (r.items.isEmpty) return 'Isi jumlah retur minimal satu barang.';
+    if (r.tanggal.isBefore(DateUtils.dateOnly(t.tanggal))) {
+      return 'Tanggal retur tidak boleh sebelum tanggal faktur (${tgl(t.tanggal)}).';
+    }
+    for (final x in r.items) {
+      if (x.qty <= 0) return 'Jumlah retur harus lebih dari 0.';
+      if (x.qty > t.sisaRetur(x.urutan)) {
+        final i = t.items[x.urutan];
+        return 'Retur ${i.namaBarang} melebihi jumlah di faktur (sisa ${t.sisaRetur(x.urutan)} ${i.satuan}).';
+      }
+    }
+    final keluar = !r.penjualan;
+    if (keluar) {
+      final butuh = <String, int>{};
+      for (final x in r.items) {
+        butuh[x.kodeBarang] = (butuh[x.kodeBarang] ?? 0) + x.qtyDasar;
+      }
+      for (final e in butuh.entries) {
+        final b = cariBarang(e.key);
+        if (b != null && b.stok < e.value) {
+          return 'Stok ${b.nama} tidak cukup untuk diretur (tersedia ${b.stok} ${b.satuan}).';
+        }
+      }
+    }
+    final repo = transaksiRepo;
+    if (repo != null) {
+      try {
+        r.kode = await repo.simpanRetur(r);
+      } catch (e) {
+        return pesanErrorDb(e);
+      }
+    } else {
+      r.kode = kodeReturBaru(penjualan: r.penjualan);
+    }
+    if (keluar || r.keStok) {
+      for (final x in r.items) {
+        final b = cariBarang(x.kodeBarang);
+        if (b == null) continue;
+        _ubahStok(b, keluar ? -x.qtyDasar : x.qtyDasar, 'Retur ${r.kode} (${t.kode})', r.tanggal,
+            sinkron: repo == null);
+      }
+    }
+    retur.add(r);
+    t.retur.add(r);
+    notifyListeners();
+    return null;
+  }
+
+  /// Menghapus retur dan mengembalikan stok seperti sebelum retur.
+  Future<String?> hapusRetur(Retur r) async {
+    final repo = transaksiRepo;
+    if (repo != null) {
+      try {
+        await repo.hapusRetur(r.kode);
+      } catch (e) {
+        return pesanErrorDb(e);
+      }
+    }
+    if (!r.penjualan || r.keStok) {
+      for (final x in r.items) {
+        final b = cariBarang(x.kodeBarang);
+        if (b == null) continue;
+        _ubahStok(b, r.penjualan ? -x.qtyDasar : x.qtyDasar, 'Batal ${r.kode}', DateTime.now(), sinkron: repo == null);
+      }
+    }
+    retur.remove(r);
+    cariTransaksi(r.kodeTransaksi, penjualan: r.penjualan)?.retur.remove(r);
     notifyListeners();
     return null;
   }
@@ -498,7 +782,11 @@ class AppState extends ChangeNotifier {
     String daerah = '',
     Koordinat? lokasi,
     String catatan = '',
+    Uint8List? fotoToko,
+    Uint8List? fotoSelfie,
   }) async {
+    if (fotoToko == null) return 'Ambil foto toko dulu sebelum check-in.';
+    if (fotoSelfie == null) return 'Ambil foto selfie dulu sebelum check-in.';
     final aktif = kunjunganAktif(sales);
     if (aktif != null) return 'Anda masih punya kunjungan yang belum check-out (${aktif.kode}).';
     final terdaftar = kodePelanggan == null ? null : pelanggan.where((k) => k.kode == kodePelanggan).firstOrNull;
@@ -518,6 +806,8 @@ class AppState extends ChangeNotifier {
           lat: lokasi!.lat,
           lng: lokasi.lng,
           catatan: catatan,
+          fotoToko: fotoToko,
+          fotoSelfie: fotoSelfie,
         );
       } catch (e) {
         return pesanErrorSales(e);
@@ -535,10 +825,16 @@ class AppState extends ChangeNotifier {
         lng: lokasi.lng,
       ));
     }
+    final kodeBaru = _kodeBerikut('KJ', kunjungan.map((e) => e.kode), 5);
+    // Mode demo: foto disimpan di memori saja.
+    fotoDemo['$kodeBaru/toko'] = fotoToko;
+    fotoDemo['$kodeBaru/selfie'] = fotoSelfie;
     kunjungan.insert(
       0,
       Kunjungan(
-        kode: _kodeBerikut('KJ', kunjungan.map((e) => e.kode), 5),
+        kode: kodeBaru,
+        fotoToko: '$kodeBaru/toko',
+        fotoSelfie: '$kodeBaru/selfie',
         sales: sales,
         outlet: terdaftar?.nama ?? outlet.trim(),
         daerah: terdaftar?.daerah ?? daerah,
@@ -550,6 +846,18 @@ class AppState extends ChangeNotifier {
     );
     notifyListeners();
     return null;
+  }
+
+  /// Foto kunjungan mode demo (tanpa Supabase), kunci = lokasi foto.
+  final Map<String, Uint8List> fotoDemo = {};
+
+  /// Isi foto kunjungan dari Supabase Storage (atau memori di mode demo).
+  Future<Uint8List?> unduhFotoKunjungan(String path) async {
+    final demo = fotoDemo[path];
+    if (demo != null) return demo;
+    final r = salesRepo;
+    if (r == null) return null;
+    return r.unduhFoto(path);
   }
 
   Future<String?> checkOut(Kunjungan k, {Koordinat? lokasi, String catatan = ''}) async {
@@ -578,6 +886,27 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// Owner/Admin menutup kunjungan yang masih berjalan tanpa syarat jarak
+  /// (mis. sales lupa check-out dan sudah jauh dari outlet).
+  Future<String?> bantuCheckOut(Kunjungan k, {required String oleh, String alasan = ''}) async {
+    if (!k.berlangsung) return 'Kunjungan ${k.kode} sudah check-out.';
+    final catatan = 'Dibantu check-out oleh $oleh${alasan.isEmpty ? '' : ': $alasan'}';
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        await r.bantuCheckOut(k.kode, alasan: alasan);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+      await muatSalesDariSupabase();
+      return null;
+    }
+    k.checkOut = DateTime.now();
+    k.catatan = k.catatan.isEmpty ? catatan : '${k.catatan}\n$catatan';
+    notifyListeners();
+    return null;
+  }
+
   Future<String?> tambahAktivitas(Kunjungan k, String keterangan) async {
     if (!k.berlangsung) return 'Kunjungan ${k.kode} sudah check-out.';
     final r = salesRepo;
@@ -601,7 +930,7 @@ class AppState extends ChangeNotifier {
     final r = salesRepo;
     if (r != null) {
       try {
-        p.kode = await r.simpanPesanan(p);
+        p.kode = await r.simpanPesanan(p, kodePelanggan: cariKontak(false, p.outlet)?.kode);
       } catch (e) {
         return pesanErrorSales(e);
       }
@@ -616,7 +945,8 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------- Pesanan sales
   /// Memproses pesanan sales menjadi transaksi penjualan (stok berkurang).
   /// Mengembalikan pesan error, atau null kalau berhasil.
-  Future<String?> prosesPesanan(PesananSales p, {required String statusBayar, required String oleh}) async {
+  Future<String?> prosesPesanan(PesananSales p,
+      {required String statusBayar, required String oleh, DateTime? jatuhTempo}) async {
     if (!p.baru) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
     final r = salesRepo;
     // Pesanan "diambil" dulu supaya admin lain tidak memprosesnya bersamaan.
@@ -636,6 +966,8 @@ class AppState extends ChangeNotifier {
       status: statusBayar,
       daerah: p.daerah,
       diskon: p.diskon,
+      kodePesanan: p.kode,
+      jatuhTempo: statusBayar == 'Lunas' ? null : jatuhTempo,
       catatan: 'Dari pesanan ${p.kode} (sales ${p.sales})${p.catatan.isEmpty ? '' : '. ${p.catatan}'}',
       items: [
         for (final i in p.items)
@@ -666,7 +998,6 @@ class AppState extends ChangeNotifier {
       ..status = 'Diproses'
       ..kodePenjualan = t.kode
       ..diprosesOleh = oleh;
-    if (r != null) _tangkapError(r.isiKodePenjualan(p.kode, t.kode));
     notifyListeners();
     return null;
   }
@@ -691,10 +1022,19 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// Menandai faktur [t] sudah dicetak (hanya cetakan pertama yang dicatat).
+  void tandaiDicetak(Transaksi t) {
+    if (t.sudahDicetak) return;
+    t.dicetakPada = DateTime.now();
+    final r = transaksiRepo;
+    if (r != null) _tangkapError(r.tandaiDicetak(t.kode, penjualan: penjualan.contains(t)));
+    notifyListeners();
+  }
+
   void ubahStatus(Transaksi t, String status) {
     t.status = status;
     final r = transaksiRepo;
-    if (r != null) _tangkapError(r.ubahStatus(t.kode, status));
+    if (r != null) _tangkapError(r.ubahStatus(t.kode, status, penjualan: penjualan.contains(t)));
     notifyListeners();
   }
 
@@ -728,7 +1068,11 @@ class AppState extends ChangeNotifier {
   String get kodeBarangBaru => _kodeBerikut('BRG', barang.map((e) => e.kode), 4);
   String get kodePenjualanBaru => _kodeBerikut('PJ', penjualan.map((e) => e.kode), 5);
   String get kodePembelianBaru => _kodeBerikut('PB', pembelian.map((e) => e.kode), 5);
+  String kodeReturBaru({required bool penjualan}) =>
+      _kodeBerikut(penjualan ? 'RJ' : 'RB', retur.where((r) => r.penjualan == penjualan).map((e) => e.kode), 5);
   String get kodePesananBaru => _kodeBerikut('PS', pesananSales.map((e) => e.kode), 5);
+  String get kodePesananPembelianBaru => _kodeBerikut('PP', pesananPembelian.map((e) => e.kode), 5);
+  String get kodeSalesmanBaru => _kodeBerikut('SLS', salesman.map((e) => e.kode), 3);
   String kodeKontakBaru(bool isSupplier) => isSupplier
       ? _kodeBerikut('SUP', supplier.map((e) => e.kode), 3)
       : _kodeBerikut('PLG', pelanggan.map((e) => e.kode), 3);
@@ -946,12 +1290,58 @@ class AppState extends ChangeNotifier {
       email: 'admin@sinarsehati.id',
     );
 
+    salesman
+      ..clear()
+      ..addAll([
+        Salesman(
+          kode: 'SLS001',
+          nama: 'Rina Lestari',
+          telepon: '0812-7777-1010',
+          alamat: 'Jl. Teuku Umar No. 7',
+          daerah: 'Banda Aceh',
+          email: 'sales@sinarsehati.id',
+        ),
+        Salesman(kode: 'SLS002', nama: 'Dewi Anggraini', daerah: 'Medan', aktif: false, email: 'dewi@sinarsehati.id'),
+      ]);
+
     // Penjualan & pembelian mulai kosong; dengan Supabase diambil dari database.
     penjualan.clear();
     pembelian.clear();
+    retur.clear();
     biaya.clear();
     mutasi.clear();
     _muatSalesContoh();
+    final hariIni = DateUtils.dateOnly(DateTime.now());
+    ItemTransaksi pesan(String kode, int qty, {String? satuan, int isi = 1}) {
+      final b = cariBarang(kode)!;
+      return ItemTransaksi(
+        kodeBarang: b.kode,
+        namaBarang: b.nama,
+        satuan: satuan ?? b.satuan,
+        qty: qty,
+        harga: b.hargaBeli * isi,
+        isi: isi,
+        satuanDasar: b.satuan,
+      );
+    }
+
+    pesananPembelian
+      ..clear()
+      ..addAll([
+        PesananPembelian(
+          kode: 'PP00001',
+          tanggal: hariIni.subtract(const Duration(days: 2)),
+          supplier: 'CV CAT MAKMUR',
+          catatan: 'Stok cat menipis.',
+          items: [pesan('BRG0031', 2, satuan: 'Dus', isi: 12), pesan('BRG0034', 10)],
+        ),
+        PesananPembelian(
+          kode: 'PP00002',
+          tanggal: hariIni.subtract(const Duration(days: 1)),
+          supplier: 'PT BESI UTAMA',
+          items: [pesan('BRG0003', 50), pesan('BRG0021', 40)],
+        ),
+      ]);
     notifyListeners();
     // Saat memakai Supabase, barang, pelanggan & transaksi tetap diambil dari database.
     if (repo != null) muatDariSupabase();

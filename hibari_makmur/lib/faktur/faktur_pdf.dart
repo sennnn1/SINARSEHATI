@@ -259,7 +259,12 @@ List<pw.Widget> _lembar(DataFaktur d, String? logo, PdfPageFormat f) {
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               info('Tanggal', tglBulan(t.tanggal)),
-              info('Pembayaran', t.lunas ? 'Tunai / Lunas' : (d.penjualan ? 'Piutang' : 'Hutang')),
+              info(
+                'Pembayaran',
+                t.jatuhTempo == null
+                    ? 'Kontan'
+                    : '${t.teksPembayaran} (jatuh tempo ${tgl(t.jatuhTempo!)})${t.lunas ? ' · Lunas' : ''}',
+              ),
               if (d.dicetakOleh.isNotEmpty) info('Petugas', d.dicetakOleh),
             ],
           ),
@@ -311,7 +316,7 @@ List<pw.Widget> _lembar(DataFaktur d, String? logo, PdfPageFormat f) {
                       ? pw.BoxDecoration(border: pw.Border.all(color: garis, width: 0.5))
                       : pw.BoxDecoration(color: PdfColors.grey100, borderRadius: pw.BorderRadius.circular(3)),
                   child: pw.Text(
-                    'Terbilang: ${_kapital(terbilang(t.total))} rupiah',
+                    'Terbilang: ${_kapital(terbilang(t.totalFaktur))} rupiah',
                     style: pw.TextStyle(fontSize: fs - 0.5, fontStyle: pw.FontStyle.italic),
                   ),
                 )
@@ -344,7 +349,7 @@ List<pw.Widget> _lembar(DataFaktur d, String? logo, PdfPageFormat f) {
                     ),
                     pw.Spacer(),
                     pw.Text(
-                      rupiah(t.total),
+                      rupiah(t.totalFaktur),
                       style: pw.TextStyle(
                         fontSize: fs + 2,
                         fontWeight: pw.FontWeight.bold,
@@ -492,12 +497,14 @@ pw.Widget _struk(DataFaktur d, String? logo, PdfPageFormat f) {
         if (t.diskonBarang > 0) baris('Diskon barang', '-${angka(t.diskonBarang)}'),
         if (t.diskon > 0) baris('Diskon faktur', '-${angka(t.diskon)}'),
       ],
-      baris('TOTAL', rupiah(t.total), tebal: true),
+      baris('TOTAL', rupiah(t.totalFaktur), tebal: true),
+      baris('Pembayaran', t.teksPembayaran),
+      if (t.jatuhTempo != null) baris('Jatuh tempo', tgl(t.jatuhTempo!)),
       baris('Status', t.status),
       if (cfg.tampilkanTerbilang) ...[
         pw.SizedBox(height: 3),
         pw.Text(
-          '${_kapital(terbilang(t.total))} rupiah',
+          '${_kapital(terbilang(t.totalFaktur))} rupiah',
           style: pw.TextStyle(fontSize: fs - 0.5, fontStyle: pw.FontStyle.italic),
         ),
       ],

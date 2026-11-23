@@ -3,8 +3,8 @@
 -- barang yang sudah ada. Barang yang satuan atau isinya sudah diubah di aplikasi tidak
 -- disentuh. Jalankan SETELAH transaksi.sql. Aman dijalankan ulang.
 
-alter table public.barang add column if not exists isi_kotak integer not null default 0;
-alter table public.barang add column if not exists isi_dus integer not null default 0;
+alter table public.barang add column if not exists isi_kotak smallint not null default 0;
+alter table public.barang add column if not exists isi_dus smallint not null default 0;
 
 update public.barang b
 set satuan = v.satuan, isi_kotak = v.isi_kotak, isi_dus = v.isi_dus

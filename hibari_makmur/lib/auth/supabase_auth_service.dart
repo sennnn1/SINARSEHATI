@@ -70,12 +70,19 @@ class SupabaseAuthService extends AuthService {
     final meta = u.userMetadata ?? const {};
     var nama = (meta['nama'] as String?) ?? (u.email ?? '').split('@').first;
     var role = _role(meta['role'] as String?);
+    List<String>? akses;
     try {
-      final row = await sb.Supabase.instance.client
-          .from('pengguna')
-          .select('nama, role, aktif')
-          .eq('id', u.id)
-          .maybeSingle();
+      final db = sb.Supabase.instance.client;
+      Map<String, dynamic>? row;
+      try {
+        row = await db.from('pengguna').select('nama, role, aktif, akses_menu').eq('id', u.id).maybeSingle();
+        akses = (row?['akses_menu'] as List?)?.cast<String>();
+      } on sb.PostgrestException catch (e) {
+        // Kolom akses_menu belum ditambahkan (akses_menu.sql belum dijalankan):
+        // tetap bisa login dengan akses bawaan role.
+        if (e.code != '42703') rethrow;
+        row = await db.from('pengguna').select('nama, role, aktif').eq('id', u.id).maybeSingle();
+      }
       if (row == null || row['aktif'] != true) {
         _alasanTolak = 'Akun Anda belum aktif atau dinonaktifkan. Hubungi Owner untuk mengaktifkannya.';
         await _auth.signOut();
@@ -88,7 +95,7 @@ class SupabaseAuthService extends AuthService {
       if (e.code != '42P01' && e.code != 'PGRST205') rethrow;
     }
     _alasanTolak = null;
-    return AuthUser(email: u.email ?? '', nama: nama, role: role);
+    return AuthUser(email: u.email ?? '', nama: nama, role: role, aksesMenu: akses);
   }
 
   /// Role lama (Kasir/Gudang) dipetakan ke role baru.

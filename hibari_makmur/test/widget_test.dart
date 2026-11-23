@@ -24,13 +24,15 @@ class PenggunaRepoTiruan implements PenggunaRepo {
   Future<List<Pengguna>> semua() async => [for (final p in data) p];
 
   @override
-  Future<void> ubah(String id, {required String nama, required String role, required bool aktif}) async {
+  Future<void> ubah(String id,
+      {required String nama, required String role, required bool aktif, List<String>? aksesMenu}) async {
     if (tolak != null) throw PostgrestException(message: tolak!);
     final p = data.firstWhere((e) => e.id == id);
     p
       ..nama = nama
       ..role = role
-      ..aktif = aktif;
+      ..aktif = aktif
+      ..aksesMenu = aksesMenu;
   }
 }
 
@@ -76,7 +78,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(tombol));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Simpan'), findsOneWidget, reason: menu);
+      // Form transaksi punya dua tombol: Simpan dan Simpan & Cetak.
+      final transaksi = menu == 'Penjualan' || menu == 'Pembelian';
+      expect(find.textContaining('Simpan'), transaksi ? findsNWidgets(2) : findsOneWidget, reason: menu);
+      if (transaksi) expect(find.text('Simpan & Cetak'), findsOneWidget, reason: menu);
       expect(tester.takeException(), isNull, reason: menu);
       await tester.tap(find.text('Batal'));
       await tester.pumpAndSettle();
@@ -154,6 +159,7 @@ void main() {
     Finder diSidebar(String t) => find.descendant(of: find.byType(Sidebar), matching: find.text(t));
     expect(diSidebar('Penjualan'), findsOneWidget);
     expect(diSidebar('Pembelian'), findsNothing);
+    expect(diSidebar('Retur'), findsNothing);
     expect(diSidebar('Pengaturan'), findsNothing);
     expect(diSidebar('Pengguna'), findsNothing);
     expect(diSidebar('Laba Kotor'), findsNothing);
@@ -162,6 +168,10 @@ void main() {
     await auth.login('admin@sinarsehati.id', DemoAuthService.passwordDemo);
     await tester.pumpAndSettle();
     expect(diSidebar('Pembelian'), findsOneWidget);
+    expect(diSidebar('Retur'), findsOneWidget);
+    // Menu paling bawah: gulir sidebar dulu supaya ikut dibangun.
+    await tester.scrollUntilVisible(diSidebar('Pengaturan'), 200,
+        scrollable: find.descendant(of: find.byType(Sidebar), matching: find.byType(Scrollable)).first);
     expect(diSidebar('Pengaturan'), findsOneWidget);
     expect(diSidebar('Laba Kotor'), findsNothing);
     expect(diSidebar('Pengguna'), findsNothing);
@@ -268,7 +278,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Admin').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    await ketuk(find.widgetWithText(SwitchListTile, 'Akun aktif'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Simpan'));
     await tester.pumpAndSettle();
@@ -288,7 +298,7 @@ void main() {
     // Penolakan dari database ditampilkan, perubahan tidak diterapkan.
     repo.tolak = 'Minimal harus ada satu Owner yang aktif.';
     await ketuk(find.byTooltip('Ubah').first);
-    await tester.tap(find.byType(Switch));
+    await ketuk(find.widgetWithText(SwitchListTile, 'Akun aktif'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Simpan'));
     await tester.pumpAndSettle();

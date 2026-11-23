@@ -7,6 +7,7 @@ import '../utils/format.dart';
 import '../widgets/charts.dart';
 import '../widgets/common.dart';
 import 'dashboard_page.dart' show produkTerlaris;
+import 'transaksi_page.dart' show DetailTransaksiDialog;
 
 // ============================================================ Laporan Periodik
 class LaporanPeriodikPage extends StatefulWidget {
@@ -19,14 +20,27 @@ class LaporanPeriodikPage extends StatefulWidget {
 class _LaporanPeriodikPageState extends State<LaporanPeriodikPage> {
   DateTimeRange rentang = rentangTahun(DateTime.now().year);
 
+  /// Bulan yang diklik di tabel; transaksinya tampil di bawah tabel.
+  DateTimeRange? bulanDipilih;
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
 
-    // Daftar bulan yang tercakup dalam rentang.
+    // Daftar bulan yang tercakup dalam rentang, mulai dari bulan transaksi
+    // pertama (web mulai dipakai) sampai bulan ini; bulan sebelum ada data
+    // atau yang belum terjadi tidak ditampilkan.
+    final sekarang = DateTime.now();
+    final semuaTrx = [...s.penjualan, ...s.pembelian];
+    final pertama = semuaTrx.isEmpty
+        ? DateTime(sekarang.year, sekarang.month)
+        : semuaTrx.map((t) => t.tanggal).reduce((a, b) => a.isBefore(b) ? a : b);
+    final awalData = DateTime(pertama.year, pertama.month);
+    final bulanIni = DateTime(sekarang.year, sekarang.month);
     final bulan = <DateTimeRange>[];
     var d = DateTime(rentang.start.year, rentang.start.month);
-    while (!d.isAfter(rentang.end)) {
+    if (d.isBefore(awalData)) d = awalData;
+    while (!d.isAfter(rentang.end) && !d.isAfter(bulanIni)) {
       final r = rentangBulan(d.year, d.month);
       bulan.add(
         DateTimeRange(
@@ -42,6 +56,7 @@ class _LaporanPeriodikPageState extends State<LaporanPeriodikPage> {
         (
           label: '${namaBulan[b.start.month - 1]} ${b.start.year}',
           pendek: bulanPendek[b.start.month - 1],
+          rentang: b,
           pj: s.totalDalam(s.penjualan, b),
           pb: s.totalDalam(s.pembelian, b),
           laba: s.labaKotorDalam(b),
@@ -136,6 +151,8 @@ class _LaporanPeriodikPageState extends State<LaporanPeriodikPage> {
         const SizedBox(height: 16),
         SectionCard(
           title: 'Rincian per Bulan',
+          trailing: const Text('Klik bulan untuk melihat transaksinya',
+              style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
           child: SimpleTable(
             columns: [
               kol('Bulan'),
@@ -148,8 +165,14 @@ class _LaporanPeriodikPageState extends State<LaporanPeriodikPage> {
             rows: [
               for (final b in baris)
                 DataRow(
+                  selected: bulanDipilih != null && DateUtils.isSameDay(bulanDipilih!.start, b.rentang.start),
+                  onSelectChanged: (_) => setState(() => bulanDipilih = b.rentang),
                   cells: [
-                    sel(b.label),
+                    DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(b.label, style: const TextStyle(color: AppColors.brand, fontWeight: FontWeight.w600)),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.brand),
+                    ])),
                     sel('${b.nPj}'),
                     sel(rupiah(b.pj)),
                     sel('${b.nPb}'),
@@ -171,7 +194,102 @@ class _LaporanPeriodikPageState extends State<LaporanPeriodikPage> {
             ],
           ),
         ),
+        if (bulanDipilih != null) ...[
+          const SizedBox(height: 16),
+          _TransaksiBulan(
+            rentang: bulanDipilih!,
+            onTutup: () => setState(() => bulanDipilih = null),
+          ),
+        ],
       ],
+    );
+  }
+}
+
+/// Semua transaksi (penjualan & pembelian) dalam satu bulan dari Laporan Periodik.
+class _TransaksiBulan extends StatefulWidget {
+  const _TransaksiBulan({required this.rentang, required this.onTutup});
+
+  final DateTimeRange rentang;
+  final VoidCallback onTutup;
+
+  @override
+  State<_TransaksiBulan> createState() => _TransaksiBulanState();
+}
+
+class _TransaksiBulanState extends State<_TransaksiBulan> {
+  String jenis = 'Semua';
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final r = widget.rentang;
+    final data = [
+      if (jenis != 'Pembelian') for (final t in s.dalam(s.penjualan, r)) (t: t, pj: true),
+      if (jenis != 'Penjualan') for (final t in s.dalam(s.pembelian, r)) (t: t, pj: false),
+    ]..sort((a, b) {
+        final c = a.t.tanggal.compareTo(b.t.tanggal);
+        return c != 0 ? c : a.t.kode.compareTo(b.t.kode);
+      });
+    final totPj = data.where((e) => e.pj).fold<double>(0, (a, e) => a + e.t.total);
+    final totPb = data.where((e) => !e.pj).fold<double>(0, (a, e) => a + e.t.total);
+
+    return SectionCard(
+      title: 'Transaksi ${namaBulan[r.start.month - 1]} ${r.start.year} (${data.length})',
+      icon: Icons.receipt_long,
+      trailing: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        FilterDropdown(
+          width: 150,
+          value: jenis,
+          items: const ['Semua', 'Penjualan', 'Pembelian'],
+          onChanged: (v) => setState(() => jenis = v),
+        ),
+        IconButton(tooltip: 'Tutup', onPressed: widget.onTutup, icon: const Icon(Icons.close)),
+      ]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(spacing: 16, runSpacing: 4, children: [
+          if (jenis != 'Pembelian') Text('Penjualan: ${rupiah(totPj)}', style: const TextStyle(color: AppColors.green)),
+          if (jenis != 'Penjualan') Text('Pembelian: ${rupiah(totPb)}', style: const TextStyle(color: AppColors.blue)),
+        ]),
+        const SizedBox(height: 8),
+        SimpleTable(
+          perPage: 25,
+          emptyText: 'Tidak ada transaksi pada bulan ini',
+          columns: [
+            kol('No'),
+            kol('Tanggal'),
+            kol('Jenis'),
+            kol('Kode'),
+            kol('Pelanggan / Supplier'),
+            kol('Item', angka: true),
+            kol('Total', angka: true),
+            kol('Status'),
+            kol('Aksi'),
+          ],
+          rows: [
+            for (final (i, e) in data.indexed)
+              DataRow(cells: [
+                sel('${i + 1}'),
+                sel(tgl(e.t.tanggal)),
+                sel(e.pj ? 'Penjualan' : 'Pembelian', color: e.pj ? AppColors.green : AppColors.blue),
+                sel(e.t.kode),
+                selPanjang(e.t.pihak, lebar: 220),
+                sel('${e.t.items.length}'),
+                sel(rupiah(e.t.total)),
+                DataCell(StatusBadge(e.t.status)),
+                DataCell(AksiButton(
+                  icon: Icons.visibility_outlined,
+                  tooltip: 'Detail',
+                  color: AppColors.blue,
+                  onPressed: () => showDialog(
+                    context: context,
+                    builder: (_) => DetailTransaksiDialog(t: e.t, penjualan: e.pj),
+                  ),
+                )),
+              ]),
+          ],
+        ),
+      ]),
     );
   }
 }
@@ -308,6 +426,7 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
           rightFlex: 2,
           left: SectionCard(
             title: 'Daftar Transaksi',
+            trailing: const Text('Klik baris untuk detail', style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
             child: SimpleTable(
               perPage: 20,
               emptyText: 'Tidak ada transaksi pada periode ini',
@@ -323,6 +442,11 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
               rows: [
                 for (final (i, t) in data.indexed)
                   DataRow(
+                    // Klik baris untuk melihat rincian faktur.
+                    onSelectChanged: (_) => showDialog(
+                      context: context,
+                      builder: (_) => DetailTransaksiDialog(t: t, penjualan: pj),
+                    ),
                     cells: [
                       sel('${i + 1}'),
                       sel(tgl(t.tanggal)),

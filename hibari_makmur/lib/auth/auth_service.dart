@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 
 /// Data pengguna yang sedang login.
 class AuthUser {
-  const AuthUser({required this.email, required this.nama, required this.role});
+  const AuthUser({required this.email, required this.nama, required this.role, this.aksesMenu});
 
   final String email;
   final String nama;
 
   /// Owner, Admin, atau Sales.
   final String role;
+
+  /// Halaman yang diatur Owner khusus untuk orang ini; null = bawaan role.
+  final List<String>? aksesMenu;
 }
 
 /// Error yang pesannya aman ditampilkan ke pengguna.

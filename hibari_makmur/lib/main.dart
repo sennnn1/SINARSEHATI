@@ -14,12 +14,15 @@ import 'data/pengguna_repo.dart';
 import 'data/sales_repo.dart';
 import 'data/transaksi_repo.dart';
 import 'shell.dart';
+import 'utils/foto.dart';
 import 'utils/lokasi.dart';
 import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final state = AppState()..ambilLokasi = ambilLokasiPerangkat;
+  final state = AppState()
+    ..ambilLokasi = ambilLokasiPerangkat
+    ..ambilFoto = ambilFotoKamera;
   final AuthService auth;
   if (Config.pakaiSupabase) {
     await Supabase.initialize(url: Config.supabaseUrl, publishableKey: Config.supabaseKey);
@@ -38,6 +41,8 @@ Future<void> main() async {
     state.supplier.clear();
     state.kunjungan.clear();
     state.pesananSales.clear();
+    state.salesman.clear();
+    state.pesananPembelian.clear();
     // Tabel di Supabase hanya boleh dibaca pengguna yang sudah login (RLS),
     // jadi semua data diambil sekali setelah login.
     db.auth.onAuthStateChange.listen((e) {
@@ -89,7 +94,7 @@ class AuthGate extends StatelessWidget {
       duration: const Duration(milliseconds: 250),
       child: user == null
           ? const LoginPage(key: ValueKey('login'))
-          : HomeShell(key: ValueKey(user.email), role: user.role),
+          : HomeShell(key: ValueKey(user.email), role: user.role, akses: user.aksesMenu),
     );
   }
 }

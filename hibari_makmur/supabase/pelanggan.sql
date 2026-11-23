@@ -1,20 +1,40 @@
+-- ------------------------------------------------------------ peran_saya
+-- Role pengguna yang login (Owner/Admin/Sales); null kalau akun belum aktif.
+-- plpgsql supaya boleh dibuat sebelum tabel pengguna (pengguna.sql) ada.
+create or replace function public.peran_saya()
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v text;
+begin
+  select role into v from public.pengguna where id = auth.uid() and aktif;
+  return v;
+end $$;
+
+revoke all on function public.peran_saya() from public;
+grant execute on function public.peran_saya() to authenticated;
+
 create table if not exists public.pelanggan (
-  kode        text primary key,           -- mis. PLG001 (dibuat otomatis oleh aplikasi)
-  nama        text not null,
-  telepon     text not null default '',
-  alamat      text not null default '',
-  daerah      text not null default '',     -- kota / kabupaten, mis. Banda Aceh
+  kode        varchar(10) primary key,           -- mis. PLG001 (dibuat otomatis oleh aplikasi)
+  nama        varchar(100) not null,
+  telepon     varchar(20) not null default '',   -- teks: bisa diawali 0 atau +62, tidak dihitung
+  alamat      text not null default '',          -- isian bebas, panjang tidak tentu
+  daerah      varchar(50) not null default '',   -- kota / kabupaten, mis. Banda Aceh
+  lat         double precision,                  -- titik lokasi outlet (garis lintang)
+  lng         double precision,                  -- titik lokasi outlet (garis bujur)
   dibuat_pada timestamptz not null default now(),
   diubah_pada timestamptz not null default now()
 );
 
--- Untuk tabel yang dibuat sebelum kolom daerah ada.
-alter table public.pelanggan add column if not exists daerah text not null default '';
-create index if not exists pelanggan_daerah_idx on public.pelanggan (daerah);
+-- Termin pembayaran bawaan (hari): 0 = Kontan, 30 / 60 = Kredit.
+alter table public.pelanggan add column if not exists termin smallint not null default 0 check (termin >= 0);
 
--- Titik lokasi outlet. Sales hanya bisa check-in dalam radius 100 m dari titik ini.
-alter table public.pelanggan add column if not exists lat double precision;
-alter table public.pelanggan add column if not exists lng double precision;
+create index if not exists pelanggan_daerah_idx on public.pelanggan (daerah);
+-- Sales hanya bisa check-in dalam radius 100 m dari titik lat/lng outlet.
 
 -- Fungsi set_diubah_pada sudah dibuat oleh schema.sql; dibuat ulang di sini
 -- supaya file ini juga bisa dijalankan sendiri.

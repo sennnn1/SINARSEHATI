@@ -1,13 +1,17 @@
 -- ------------------------------------------------------------------ Tabel
 create table if not exists public.pengguna (
   id          uuid primary key references auth.users (id) on delete cascade,
-  email       text not null default '',
-  nama        text not null default '',
-  role        text not null default 'Sales' check (role in ('Owner', 'Admin', 'Sales')),
+  email       varchar(150) not null default '',   -- salinan email login, karena auth.users tidak bisa dibaca aplikasi
+  nama        varchar(100) not null default '',
+  role        varchar(10) not null default 'Sales' check (role in ('Owner', 'Admin', 'Sales')),
   aktif       boolean not null default false,
+  akses_menu  text[],                              -- halaman yang diatur Owner khusus orang ini; NULL = bawaan role
   dibuat_pada timestamptz not null default now(),
   diubah_pada timestamptz not null default now()
 );
+
+-- Database lama yang tabelnya sudah ada sebelum kolom akses_menu.
+alter table public.pengguna add column if not exists akses_menu text[];
 
 create index if not exists pengguna_role_idx on public.pengguna (role);
 
@@ -25,8 +29,8 @@ create trigger pengguna_diubah_pada before update on public.pengguna
 -- ------------------------------------------- Isi untuk akun yang sudah ada
 insert into public.pengguna (id, email, nama, role, aktif, dibuat_pada)
 select u.id,
-       coalesce(u.email, ''),
-       coalesce(nullif(trim(u.raw_user_meta_data ->> 'nama'), ''), split_part(coalesce(u.email, ''), '@', 1)),
+       left(coalesce(u.email, ''), 150),
+       left(coalesce(nullif(trim(u.raw_user_meta_data ->> 'nama'), ''), split_part(coalesce(u.email, ''), '@', 1)), 100),
        case u.raw_user_meta_data ->> 'role'
          when 'Owner'  then 'Owner'
          when 'Admin'  then 'Admin'
@@ -51,8 +55,8 @@ begin
   insert into public.pengguna (id, email, nama, role, aktif)
   values (
     new.id,
-    coalesce(new.email, ''),
-    coalesce(nullif(trim(new.raw_user_meta_data ->> 'nama'), ''), split_part(coalesce(new.email, ''), '@', 1)),
+    left(coalesce(new.email, ''), 150),
+    left(coalesce(nullif(trim(new.raw_user_meta_data ->> 'nama'), ''), split_part(coalesce(new.email, ''), '@', 1)), 100),
     'Sales',
     false
   )
@@ -84,11 +88,13 @@ grant execute on function public.is_owner() to authenticated;
 
 alter table public.pengguna enable row level security;
 
--- Tiap orang boleh membaca barisnya sendiri; Owner boleh membaca semuanya.
+-- Tiap orang boleh membaca barisnya sendiri; Owner & Admin boleh membaca semuanya
+-- (Admin perlu nama sales di halaman Kunjungan & Pesanan Sales, karena nama
+-- salesman tidak lagi disalin ke tabel kunjungan / pesanan_penjualan).
 drop policy if exists "pengguna_baca" on public.pengguna;
 create policy "pengguna_baca" on public.pengguna
   for select to authenticated
-  using (id = auth.uid() or public.is_owner());
+  using (id = auth.uid() or public.peran_saya() in ('Owner', 'Admin'));
 
 -- Hanya Owner yang boleh mengubah. Tidak ada policy insert/delete: baris dibuat
 -- oleh trigger di atas dan terhapus otomatis bersama akunnya.
@@ -102,7 +108,7 @@ create policy "pengguna_ubah" on public.pengguna
 revoke all on public.pengguna from anon;
 revoke update on public.pengguna from authenticated;
 grant select on public.pengguna to authenticated;
-grant update (nama, role, aktif) on public.pengguna to authenticated;
+grant update (nama, role, aktif, akses_menu) on public.pengguna to authenticated;
 
 -- ----------------------------------------------- Jaga Owner terakhir
 -- Supaya tidak ada yang mengunci dirinya sendiri: harus selalu ada minimal

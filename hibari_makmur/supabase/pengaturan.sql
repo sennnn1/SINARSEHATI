@@ -7,11 +7,11 @@
 -- Owner & Admin yang boleh mengubah.
 
 create table if not exists public.pengaturan_toko (
-  id          integer primary key default 1 check (id = 1),
-  nama        text not null default 'Sinar Sehati',
+  id          smallint primary key default 1 check (id = 1),
+  nama        varchar(100) not null default 'Sinar Sehati',
   alamat      text not null default '',
-  telepon     text not null default '',
-  email       text not null default '',
+  telepon     varchar(20) not null default '',
+  email       varchar(150) not null default '',
   faktur      jsonb not null default '{}'::jsonb,  -- ukuran kertas, judul, rangkap, dll.
   diubah_pada timestamptz not null default now()
 );

@@ -30,13 +30,15 @@ DataFaktur dataFaktur(BuildContext context, Transaksi t, {required bool penjuala
 
 /// Langsung membuka dialog cetak (tanpa halaman pratinjau) memakai
 /// pengaturan faktur yang tersimpan.
-Future<void> cetakFaktur(BuildContext context, Transaksi t, {required bool penjualan}) {
+Future<void> cetakFaktur(BuildContext context, Transaksi t, {required bool penjualan}) async {
   final data = dataFaktur(context, t, penjualan: penjualan);
-  return Printing.layoutPdf(
+  final s = AppScope.read(context);
+  final dicetak = await Printing.layoutPdf(
     name: 'Faktur-${t.kode}',
     format: formatKertas(data.pengaturan.ukuran),
     onLayout: (_) => buatFakturPdf(data),
   );
+  if (dicetak) s.tandaiDicetak(t);
 }
 
 /// Pratinjau faktur + panel pengaturan tampilan di sebelahnya.
@@ -69,6 +71,7 @@ class FakturPage extends StatelessWidget {
     final preview = PdfPreview(
       key: ValueKey(kunci),
       build: (_) => buatFakturPdf(data),
+      onPrinted: (_) => s.tandaiDicetak(transaksi),
       initialPageFormat: formatKertas(cfg.ukuran),
       canChangePageFormat: false,
       canChangeOrientation: false,

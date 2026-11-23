@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../auth/auth_service.dart';
 import '../data/app_state.dart';
 import '../models/models.dart';
-import '../shell.dart' show menuUntuk;
+import '../shell.dart' show MenuEntry, menuBisaDiatur, menuUntuk, menuWajib;
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
@@ -11,8 +11,11 @@ import '../widgets/common.dart';
 class PenggunaPage extends StatelessWidget {
   const PenggunaPage({super.key});
 
-  static String _hakAkses(String role) =>
-      role == 'Owner' ? 'Semua menu' : menuUntuk(role).map((m) => m.label).join(', ');
+  static String _hakAkses(Pengguna p) {
+    if (p.role == 'Owner') return 'Semua menu';
+    final daftar = menuUntuk(p.role, akses: p.aksesMenu).map((m) => m.label).join(', ');
+    return p.aksesMenu == null ? daftar : 'Diatur khusus: $daftar';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -92,7 +95,7 @@ class PenggunaPage extends StatelessWidget {
                   sel(p.email.isEmpty ? '-' : p.email),
                   sel(p.nama),
                   sel(p.role),
-                  selPanjang(_hakAkses(p.role), lebar: 380),
+                  selPanjang(_hakAkses(p), lebar: 380),
                   if (db) sel(p.dibuatPada == null ? '-' : tgl(p.dibuatPada!)),
                   DataCell(StatusBadge(p.aktif ? 'Aktif' : 'Nonaktif')),
                   DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
@@ -188,7 +191,22 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
   late final email = TextEditingController(text: widget.pengguna?.email);
   late String role = widget.pengguna?.role ?? 'Sales';
   late bool aktif = widget.pengguna?.aktif ?? true;
+
+  /// Halaman yang dicentang Owner; null = ikut bawaan role.
+  late List<String>? akses = widget.pengguna?.aksesMenu;
   bool menyimpan = false;
+
+  void _gantiRole(String? v) {
+    if (v == null || v == role) return;
+    setState(() {
+      role = v;
+      // Pilihan halaman role lama belum tentu cocok untuk role baru.
+      akses = null;
+    });
+  }
+
+  /// Daftar yang disimpan: null kalau Owner (selalu semua menu).
+  List<String>? get _aksesDisimpan => role == 'Owner' ? null : akses;
   String? error;
 
   @override
@@ -214,6 +232,7 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
       role: role,
       aktif: aktif,
       dibuatPada: p.dibuatPada,
+      aksesMenu: _aksesDisimpan,
     ));
     if (!mounted) return;
     if (e != null) {
@@ -233,7 +252,7 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
     if (widget.database) return _bangunDb(s);
     return FormDialog(
       title: widget.pengguna == null ? 'Tambah Pengguna' : 'Ubah Pengguna',
-      maxWidth: 460,
+      maxWidth: 520,
       onSave: () {
         if (!_form.currentState!.validate()) return;
         s.simpanPengguna(
@@ -243,6 +262,7 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
             email: email.text.trim().toLowerCase(),
             role: role,
             aktif: aktif,
+            aksesMenu: _aksesDisimpan,
           ),
           usernameLama: widget.pengguna?.username,
         );
@@ -289,8 +309,10 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
             initialValue: role,
             decoration: const InputDecoration(labelText: 'Role'),
             items: [for (final r in AppState.roleList) DropdownMenuItem(value: r, child: Text(r))],
-            onChanged: (v) => role = v ?? role,
+            onChanged: _gantiRole,
           ),
+          const SizedBox(height: 12),
+          PilihAksesHalaman(role: role, akses: akses, onChanged: (v) => setState(() => akses = v)),
           const SizedBox(height: 4),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -308,7 +330,7 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
     final kunci = widget.akunSaya;
     return FormDialog(
       title: 'Ubah Pengguna',
-      maxWidth: 460,
+      maxWidth: 520,
       error: error,
       menyimpan: menyimpan,
       onSave: () => _simpanDb(s),
@@ -331,15 +353,13 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
             initialValue: role,
             decoration: const InputDecoration(labelText: 'Role'),
             items: [for (final r in AppState.roleList) DropdownMenuItem(value: r, child: Text(r))],
-            onChanged: kunci ? null : (v) => setState(() => role = v ?? role),
+            onChanged: kunci ? null : _gantiRole,
           ),
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'Akses ${role == 'Owner' ? 'semua menu' : menuUntuk(role).map((m) => m.label).join(', ')}',
-              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
-            ),
+          const SizedBox(height: 12),
+          PilihAksesHalaman(
+            role: role,
+            akses: akses,
+            onChanged: kunci ? null : (v) => setState(() => akses = v),
           ),
           const SizedBox(height: 4),
           SwitchListTile(
@@ -362,7 +382,7 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
             child: Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text(
-                'Perubahan role berlaku saat orangnya login ulang atau memuat ulang halaman.',
+                'Perubahan role dan akses halaman berlaku saat orangnya login ulang atau memuat ulang halaman.',
                 style: TextStyle(color: AppColors.muted, fontSize: 12.5),
               ),
             ),
@@ -370,5 +390,94 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
         ]),
       ),
     );
+  }
+}
+
+/// Daftar centang halaman yang boleh dibuka seorang pengguna. Owner selalu
+/// membuka semua menu, jadi untuk Owner hanya tampil keterangan.
+class PilihAksesHalaman extends StatelessWidget {
+  const PilihAksesHalaman({super.key, required this.role, required this.akses, required this.onChanged});
+
+  final String role;
+
+  /// null = ikut bawaan role.
+  final List<String>? akses;
+
+  /// null = tidak bisa diubah (mis. akun sendiri).
+  final ValueChanged<List<String>?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final judul = Text('Akses Halaman', style: Theme.of(context).textTheme.titleSmall);
+    if (role == 'Owner') {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          judul,
+          const SizedBox(height: 4),
+          const Text('Owner selalu bisa membuka semua halaman.',
+              style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+        ]),
+      );
+    }
+
+    final pilihan = menuBisaDiatur(role);
+    final aktif = menuUntuk(role, akses: akses).map((m) => m.label).toSet();
+    final khusus = akses != null;
+    final ubah = onChanged;
+
+    void centang(MenuEntry m, bool v) {
+      final baru = {...aktif};
+      v ? baru.add(m.label) : baru.remove(m.label);
+      // Urutkan mengikuti urutan menu supaya tersimpan rapi.
+      ubah!([for (final e in pilihan) if (baru.contains(e.label)) e.label]);
+    }
+
+    String? bagian;
+    final isi = <Widget>[];
+    for (final m in pilihan) {
+      if (m.section != null) bagian = m.section;
+      if (m.section != null || isi.isEmpty) {
+        isi.add(Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 2),
+          child: Text(bagian ?? 'UMUM',
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.muted)),
+        ));
+      }
+      final wajib = m.label == menuWajib;
+      isi.add(CheckboxListTile(
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        secondary: Icon(m.icon, size: 18, color: AppColors.muted),
+        title: Text(m.label + (wajib ? ' (selalu tampil)' : '')),
+        value: aktif.contains(m.label),
+        onChanged: !khusus || wajib || ubah == null ? null : (v) => centang(m, v ?? false),
+      ));
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      judul,
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Atur halaman khusus untuk orang ini'),
+        subtitle: Text(khusus
+            ? 'Hanya halaman yang dicentang yang tampil di menunya.'
+            : 'Mati: memakai akses bawaan role $role.'),
+        value: khusus,
+        onChanged: ubah == null
+            ? null
+            : (v) => ubah(v ? [for (final m in menuUntuk(role)) m.label] : null),
+      ),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [...isi, const SizedBox(height: 6)]),
+      ),
+    ]);
   }
 }

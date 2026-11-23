@@ -46,6 +46,16 @@ Future<void> _isiFormPenjualan(WidgetTester tester, Barang b) async {
 }
 
 void main() {
+  test('Diskon bertingkat 10+10+10 = 27,1%', () {
+    expect(diskonBertingkat('10+10+10'), 27.1);
+    expect(diskonBertingkat('15'), 15);
+    expect(diskonBertingkat('2,5'), 2.5);
+    expect(diskonBertingkat(''), 0);
+    expect(diskonBertingkat('10+120'), isNull);
+    expect(teksTermin(0), 'Kontan');
+    expect(teksTermin(30), 'Kredit 30 hari');
+  });
+
   test('Total transaksi memperhitungkan diskon barang dan diskon faktur', () {
     final s = AppState();
     final [a, b] = s.barang.take(2).toList();
@@ -108,7 +118,7 @@ void main() {
     final b = state.barang.firstWhere((e) => e.stok > 5 && e.hargaJual > 0);
     await _isiFormPenjualan(tester, b);
     await tester.enterText(find.widgetWithText(TextField, 'Qty').first, '2');
-    await tester.enterText(find.widgetWithText(TextField, 'Disc').first, '10');
+    await tester.enterText(find.widgetWithText(TextField, 'Disc %').first, '10');
     await tester.enterText(find.widgetWithText(TextField, 'Diskon Faktur'), '5');
     await tester.pumpAndSettle();
     expect(find.textContaining('Diskon −'), findsOneWidget);
@@ -136,7 +146,7 @@ void main() {
     await _isiFormPenjualan(tester, b);
     final harga = tester.widget<TextField>(find.widgetWithText(TextField, 'Harga / ${b.satuan}').first);
     expect(harga.readOnly, isTrue);
-    await tester.enterText(find.widgetWithText(TextField, 'Disc').first, '5');
+    await tester.enterText(find.widgetWithText(TextField, 'Disc %').first, '5');
     await tester.tap(find.text('Simpan & Cetak'));
     await tester.pumpAndSettle();
     final it = state.penjualan.single.items.single;

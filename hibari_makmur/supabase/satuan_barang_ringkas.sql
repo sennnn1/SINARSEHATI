@@ -8,8 +8,8 @@
 -- Hanya barang dari price list yang satuannya belum pernah diubah (masih 'Pcs'
 -- dan belum punya isi). Aman dijalankan ulang.
 
-alter table public.barang add column if not exists isi_kotak integer not null default 0;
-alter table public.barang add column if not exists isi_dus integer not null default 0;
+alter table public.barang add column if not exists isi_kotak smallint not null default 0;
+alter table public.barang add column if not exists isi_dus smallint not null default 0;
 
 with tebak as (
   select kode, isi_pack_1, isi_pack_2,

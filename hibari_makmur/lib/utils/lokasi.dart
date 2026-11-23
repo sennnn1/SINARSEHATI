@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:geolocator/geolocator.dart';
 
 /// Titik koordinat GPS beserta akurasinya (meter).
@@ -54,6 +55,7 @@ typedef AmbilLokasi = Future<Koordinat> Function();
 /// [LokasiGagal] kalau GPS mati, izin ditolak, lokasi tak ditemukan, atau
 /// lokasi terdeteksi palsu (aplikasi mock location).
 Future<Koordinat> ambilLokasiPerangkat() async {
+  if (kIsWeb) return _ambilLokasiBrowser();
   try {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const LokasiGagal('Layanan lokasi (GPS) perangkat mati. Nyalakan lalu coba lagi.');
@@ -78,6 +80,49 @@ Future<Koordinat> ambilLokasiPerangkat() async {
   } on TimeoutException {
     throw const LokasiGagal('Lokasi belum ditemukan dalam 20 detik. Pindah ke tempat terbuka lalu coba lagi.');
   } catch (e) {
+    throw LokasiGagal('Tidak bisa mengambil lokasi: $e');
+  }
+}
+
+/// Versi browser. Sengaja tidak memakai checkPermission/requestPermission milik
+/// geolocator web: requestPermission di sana menganggap gagal apa pun (sinyal
+/// lemah, waktu habis) sebagai "izin diblokir permanen", dan batas waktunya salah
+/// satuan (mikro- dibaca mili-detik) sehingga bisa menunggu berjam-jam. Di sini
+/// browser langsung diminta lokasi (browser menampilkan sendiri dialog izinnya),
+/// dengan batas waktu dari sisi Dart. Kalau GPS akurat gagal, dicoba sekali lagi
+/// dengan akurasi rendah (Wi-Fi/jaringan seluler) supaya laptop & HP di dalam
+/// ruangan tetap dapat titik.
+Future<Koordinat> _ambilLokasiBrowser() async {
+  Future<Position> minta(LocationAccuracy akurasi, Duration batas) => Geolocator.getCurrentPosition(
+        locationSettings: LocationSettings(accuracy: akurasi),
+      ).timeout(batas);
+
+  try {
+    Position p;
+    try {
+      p = await minta(LocationAccuracy.high, const Duration(seconds: 15));
+    } on PermissionDeniedException {
+      rethrow;
+    } catch (_) {
+      p = await minta(LocationAccuracy.low, const Duration(seconds: 15));
+    }
+    return Koordinat(p.latitude, p.longitude, akurasi: p.accuracy);
+  } on PermissionDeniedException {
+    throw const LokasiGagal(
+        'Izin lokasi ditolak browser. Ketuk ikon gembok di samping alamat web, izinkan Lokasi, lalu coba lagi.');
+  } on TimeoutException {
+    throw const LokasiGagal('Lokasi belum ditemukan. Pastikan GPS HP menyala, pindah ke tempat terbuka, lalu coba lagi.');
+  } on PositionUpdateException {
+    throw const LokasiGagal('Lokasi tidak tersedia. Pastikan GPS/lokasi HP menyala, lalu coba lagi.');
+  } catch (e) {
+    final teks = '$e'.toLowerCase();
+    if (teks.contains('secure') || teks.contains('https')) {
+      throw const LokasiGagal('Lokasi hanya bisa diambil lewat alamat https.');
+    }
+    if (teks.contains('denied') || teks.contains('permission')) {
+      throw const LokasiGagal(
+          'Izin lokasi ditolak browser. Ketuk ikon gembok di samping alamat web, izinkan Lokasi, lalu coba lagi.');
+    }
     throw LokasiGagal('Tidak bisa mengambil lokasi: $e');
   }
 }

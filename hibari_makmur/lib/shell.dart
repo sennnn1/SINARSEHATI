@@ -10,9 +10,13 @@ import 'pages/kontak_page.dart';
 import 'pages/kunjungan_sales_page.dart';
 import 'pages/laba_kotor_page.dart';
 import 'pages/laporan_pages.dart';
+import 'pages/laporan_retur_page.dart';
 import 'pages/pengaturan_page.dart';
 import 'pages/pengguna_page.dart';
+import 'pages/pesanan_pembelian_page.dart';
 import 'pages/pesanan_sales_page.dart';
+import 'pages/retur_page.dart';
+import 'pages/salesman_page.dart';
 import 'pages/stok_barang_page.dart';
 import 'pages/transaksi_page.dart';
 import 'theme.dart';
@@ -24,47 +28,83 @@ import 'widgets/common.dart';
 const _admin = {'Admin'};
 const _adminSales = {'Admin', 'Sales'};
 
+/// Menu yang selalu tampil supaya pengguna tidak pernah mendapat menu kosong.
+const menuWajib = 'Home';
+
 class MenuEntry {
-  const MenuEntry(this.label, this.icon, this.builder, {this.section, this.roles});
+  const MenuEntry(this.label, this.icon, this.builder, {this.section, this.roles, this.bisaDiberikan});
 
   final String label;
   final IconData icon;
   final String? section;
   final Widget Function() builder;
 
-  /// Role selain Owner yang boleh membuka menu ini (Owner selalu boleh).
+  /// Role selain Owner yang membuka menu ini secara bawaan (Owner selalu boleh).
   final Set<String>? roles;
 
-  bool bolehDibuka(String role) => role == 'Owner' || (roles?.contains(role) ?? false);
+  /// Role tambahan yang boleh diberi menu ini oleh Owner lewat halaman
+  /// Pengguna, walau bukan bawaannya. Dibatasi pada menu yang datanya memang
+  /// boleh dibaca role itu di database (RLS), supaya halamannya tidak kosong
+  /// atau error. Menu Pengguna tidak pernah bisa diberikan.
+  final Set<String>? bisaDiberikan;
+
+  bool bawaan(String role) => role == 'Owner' || (roles?.contains(role) ?? false);
+
+  /// Boleh dicentang Owner untuk pengguna dengan [role] ini.
+  bool bisaDiaturUntuk(String role) =>
+      role != 'Owner' && (bawaan(role) || (bisaDiberikan?.contains(role) ?? false));
 }
 
-List<MenuEntry> menuUntuk(String role) => menus.where((m) => m.bolehDibuka(role)).toList();
+/// Menu yang tampil untuk pengguna. [akses] adalah daftar halaman yang diatur
+/// Owner khusus untuk orang itu; null berarti memakai bawaan role.
+List<MenuEntry> menuUntuk(String role, {Iterable<String>? akses}) {
+  if (role == 'Owner' || akses == null) return menus.where((m) => m.bawaan(role)).toList();
+  final pilih = akses.toSet();
+  return menus
+      .where((m) => m.bisaDiaturUntuk(role) && (m.label == menuWajib || pilih.contains(m.label)))
+      .toList();
+}
+
+/// Menu yang bisa dicentang Owner untuk pengguna dengan [role] ini.
+List<MenuEntry> menuBisaDiatur(String role) => menus.where((m) => m.bisaDiaturUntuk(role)).toList();
 
 final menus = <MenuEntry>[
   MenuEntry('Home', Icons.home_rounded, () => const DashboardPage(), roles: _adminSales),
-  MenuEntry('Pembelian', Icons.add_shopping_cart, () => const TransaksiPage(penjualan: false),
-      section: 'TRANSAKSI', roles: _admin),
+  MenuEntry('Data Supplier', Icons.local_shipping_outlined, () => const KontakPage(supplier: true),
+      section: 'DATA MASTER',
+      roles: _admin),
+  MenuEntry('Data Barang', Icons.category_outlined, () => const DataBarangPage(), roles: _admin),
+  MenuEntry('Data Pelanggan', Icons.people_alt_outlined, () => const KontakPage(supplier: false),
+      roles: _adminSales),
+  MenuEntry('Data Salesman', Icons.badge_outlined, () => const SalesmanPage(), roles: _admin),
+  // Transaksi sebelum laporan: laporan berasal dari transaksi.
+  MenuEntry('Pesanan Pembelian', Icons.playlist_add_check_outlined, () => const PesananPembelianPage(),
+      section: 'TRANSAKSI',
+      roles: _admin),
+  MenuEntry('Pembelian', Icons.add_shopping_cart, () => const TransaksiPage(penjualan: false), roles: _admin),
   MenuEntry('Penjualan', Icons.shopping_cart_checkout, () => const TransaksiPage(penjualan: true),
       roles: _adminSales),
+  MenuEntry('Retur', Icons.assignment_return_outlined, () => const ReturPage(), roles: _admin),
   MenuEntry('Stok Barang', Icons.inventory_2_outlined, () => const StokBarangPage(), roles: _adminSales),
-  MenuEntry('Pesanan Sales', Icons.assignment_outlined, () => const PesananSalesPage(),
-      section: 'SALES', roles: _adminSales),
-  MenuEntry('Kunjungan Sales', Icons.pin_drop_outlined, () => const KunjunganSalesPage(), roles: _adminSales),
   MenuEntry('Laporan Periodik', Icons.bar_chart_rounded, () => const LaporanPeriodikPage(),
-      section: 'LAPORAN'),
+      section: 'LAPORAN',
+      bisaDiberikan: _admin),
   MenuEntry('Laporan Pembelian', Icons.description_outlined,
       () => const LaporanTransaksiPage(penjualan: false), roles: _admin),
   MenuEntry('Laporan Penjualan', Icons.receipt_long_outlined,
       () => const LaporanTransaksiPage(penjualan: true), roles: _adminSales),
+  MenuEntry('Laporan Retur Pembelian', Icons.assignment_returned_outlined,
+      () => const LaporanReturPage(penjualan: false), roles: _admin),
+  MenuEntry('Laporan Retur Penjualan', Icons.assignment_return_outlined,
+      () => const LaporanReturPage(penjualan: true), roles: _admin),
   MenuEntry('Laporan Stok', Icons.inventory_outlined, () => const LaporanStokPage(), roles: _admin),
-  MenuEntry('Laba Kotor', Icons.savings_outlined, () => const LabaKotorPage()),
-  MenuEntry('Data Barang', Icons.category_outlined, () => const DataBarangPage(),
-      section: 'DATA MASTER', roles: _admin),
-  MenuEntry('Data Supplier', Icons.local_shipping_outlined, () => const KontakPage(supplier: true),
-      roles: _admin),
-  MenuEntry('Data Pelanggan', Icons.people_alt_outlined, () => const KontakPage(supplier: false),
+  MenuEntry('Laba Kotor', Icons.savings_outlined, () => const LabaKotorPage(), bisaDiberikan: _admin),
+  MenuEntry('Pesanan Sales', Icons.assignment_outlined, () => const PesananSalesPage(),
+      section: 'SALES',
       roles: _adminSales),
-  MenuEntry('Pengguna', Icons.person_outline, () => const PenggunaPage(), section: 'PENGATURAN'),
+  MenuEntry('Kunjungan Sales', Icons.pin_drop_outlined, () => const KunjunganSalesPage(), roles: _adminSales),
+  MenuEntry('Pengguna', Icons.person_outline, () => const PenggunaPage(),
+      section: 'PENGATURAN'),
   MenuEntry('Pengaturan', Icons.settings_outlined, () => const PengaturanPage(), roles: _admin),
 ];
 
@@ -82,10 +122,13 @@ class ShellNav extends InheritedWidget {
 }
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.role});
+  const HomeShell({super.key, required this.role, this.akses});
 
   /// Role pengguna yang login; menentukan menu yang tampil.
   final String role;
+
+  /// Halaman yang diatur Owner khusus untuk pengguna ini (null = bawaan role).
+  final List<String>? akses;
 
   /// Kalau false, halaman lain tidak disiapkan di latar (dipakai saat tes).
   static bool siapkanDiLatar = true;
@@ -137,7 +180,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    _menu = menuUntuk(widget.role);
+    _menu = menuUntuk(widget.role, akses: widget.akses);
     if (_index >= _menu.length) _index = 0;
     _dibangun.add(_menu[_index].label);
     final state = AppScope.read(context);
@@ -410,7 +453,12 @@ class Sidebar extends StatelessWidget {
             color: Colors.white.withValues(alpha: 0.08),
           ),
           Expanded(
-            child: ListView(padding: const EdgeInsets.only(bottom: 16), children: children),
+            // Semua menu dibangun sekaligus (hanya ~20 item) supaya urutan menu
+            // yang panjang tetap lengkap tanpa harus digulir dulu.
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+            ),
           ),
           const _KartuPengguna(),
         ],
@@ -621,7 +669,8 @@ class TopBar extends StatelessWidget {
                 ),
               ),
               const PopupMenuDivider(),
-              if (user != null && menuUntuk(user.role).any((m) => m.label == 'Pengaturan'))
+              if (user != null &&
+                  menuUntuk(user.role, akses: user.aksesMenu).any((m) => m.label == 'Pengaturan'))
                 const PopupMenuItem(
                   value: 'pengaturan',
                   child: ListTile(

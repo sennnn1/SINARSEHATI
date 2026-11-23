@@ -8,6 +8,7 @@ import '../models/models.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
+import 'retur_page.dart';
 
 /// Halaman Pembelian (penjualan: false) atau Penjualan (penjualan: true).
 class TransaksiPage extends StatefulWidget {
@@ -41,16 +42,19 @@ class _TransaksiPageState extends State<TransaksiPage> {
     final daftarDaerah = {for (final t in semua) daerahDari(t)}.toList()..sort();
     if (daerah != 'Semua Daerah' && !daftarDaerah.contains(daerah)) daerah = 'Semua Daerah';
     final data = semua
-        .where((t) =>
-            (status == 'Semua' || t.status == status) &&
-            (daerah == 'Semua Daerah' || daerahDari(t) == daerah) &&
-            (q.isEmpty ||
-                t.kode.toLowerCase().contains(q) ||
-                t.pihak.toLowerCase().contains(q) ||
-                daerahDari(t).toLowerCase().contains(q)))
+        .where(
+          (t) =>
+              (status == 'Semua' || t.status == status) &&
+              (daerah == 'Semua Daerah' || daerahDari(t) == daerah) &&
+              (q.isEmpty ||
+                  t.kode.toLowerCase().contains(q) ||
+                  t.pihak.toLowerCase().contains(q) ||
+                  daerahDari(t).toLowerCase().contains(q)),
+        )
         .toList();
     final bulanIni = s.dalam(semua, rentangBulan(now.year, now.month)).toList();
     final belum = semua.where((t) => !t.lunas).toList();
+    final bolehRetur = AuthScope.of(context).bolehUbahBarang;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -59,7 +63,7 @@ class _TransaksiPageState extends State<TransaksiPage> {
           title: pj ? 'Penjualan' : 'Pembelian',
           subtitle: pj
               ? 'Catat transaksi penjualan barang ke pelanggan'
-              : 'Catat transaksi pembelian barang dari supplier',
+              : 'Catat penerimaan barang dari supplier (dari pesanan pembelian atau langsung)',
           actions: [
             FilledButton.icon(
               onPressed: () => _tambah(context),
@@ -77,57 +81,67 @@ class _TransaksiPageState extends State<TransaksiPage> {
               border: Border.all(color: const Color(0xFFFECACA)),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Row(children: [
-              const Icon(Icons.cloud_off_outlined, color: AppColors.red),
-              const SizedBox(width: 10),
-              Expanded(child: Text(s.errorTransaksi!, style: const TextStyle(color: AppColors.red))),
-              TextButton(onPressed: s.muatTransaksiDariSupabase, child: const Text('Coba lagi')),
-            ]),
+            child: Row(
+              children: [
+                const Icon(Icons.cloud_off_outlined, color: AppColors.red),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(s.errorTransaksi!, style: const TextStyle(color: AppColors.red)),
+                ),
+                TextButton(onPressed: s.muatTransaksiDariSupabase, child: const Text('Coba lagi')),
+              ],
+            ),
           ),
-        ResponsiveGrid(children: [
-          StatTile(
-            label: 'Transaksi Bulan Ini',
-            value: '${bulanIni.length}',
-            icon: Icons.receipt_long_outlined,
-            color: AppColors.blue,
-          ),
-          StatTile(
-            label: 'Total Bulan Ini',
-            value: rupiah(bulanIni.fold<double>(0, (a, t) => a + t.total)),
-            icon: Icons.payments_outlined,
-          ),
-          StatTile(
-            label: pj ? 'Piutang (belum dibayar)' : 'Hutang (belum dibayar)',
-            value: rupiah(belum.fold<double>(0, (a, t) => a + t.total)),
-            note: '${belum.length} transaksi',
-            icon: Icons.schedule,
-            color: AppColors.orange,
-          ),
-        ]),
+        ResponsiveGrid(
+          children: [
+            StatTile(
+              label: 'Transaksi Bulan Ini',
+              value: '${bulanIni.length}',
+              icon: Icons.receipt_long_outlined,
+              color: AppColors.blue,
+            ),
+            StatTile(
+              label: 'Total Bulan Ini',
+              value: rupiah(bulanIni.fold<double>(0, (a, t) => a + t.total)),
+              icon: Icons.payments_outlined,
+            ),
+            StatTile(
+              label: pj ? 'Piutang (belum dibayar)' : 'Hutang (belum dibayar)',
+              value: rupiah(belum.fold<double>(0, (a, t) => a + t.total)),
+              note: '${belum.length} transaksi',
+              icon: Icons.schedule,
+              color: AppColors.orange,
+            ),
+          ],
+        ),
         const SizedBox(height: 16),
         SectionCard(
           title: pj ? 'Daftar Penjualan' : 'Daftar Pembelian',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Wrap(spacing: 12, runSpacing: 12, children: [
-                SearchBox(
-                  hint: pj ? 'Cari kode / pelanggan / daerah' : 'Cari kode / supplier / daerah',
-                  onChanged: (v) => setState(() => cari = v),
-                ),
-                FilterDropdown(
-                  width: 170,
-                  value: status,
-                  items: ['Semua', 'Lunas', belumLunas],
-                  onChanged: (v) => setState(() => status = v),
-                ),
-                FilterDropdown(
-                  width: 190,
-                  value: daerah,
-                  items: ['Semua Daerah', ...daftarDaerah],
-                  onChanged: (v) => setState(() => daerah = v),
-                ),
-              ]),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  SearchBox(
+                    hint: pj ? 'Cari kode / pelanggan / daerah' : 'Cari kode / supplier / daerah',
+                    onChanged: (v) => setState(() => cari = v),
+                  ),
+                  FilterDropdown(
+                    width: 170,
+                    value: status,
+                    items: ['Semua', 'Lunas', belumLunas],
+                    onChanged: (v) => setState(() => status = v),
+                  ),
+                  FilterDropdown(
+                    width: 190,
+                    value: daerah,
+                    items: ['Semua Daerah', ...daftarDaerah],
+                    onChanged: (v) => setState(() => daerah = v),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               SimpleTable.builder(
                 perPage: 15,
@@ -145,53 +159,98 @@ class _TransaksiPageState extends State<TransaksiPage> {
                 jumlah: data.length,
                 baris: (i) {
                   final t = data[i];
-                  return DataRow(cells: [
-                    sel('${i + 1}'),
-                    sel(tgl(t.tanggal)),
-                    sel(t.kode),
-                    sel(t.pihak),
-                    sel(daerahDari(t)),
-                    sel('${t.items.length}'),
-                    sel(rupiah(t.total)),
-                    DataCell(StatusBadge(t.status)),
-                    DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
-                      AksiButton(
-                        icon: Icons.print_outlined,
-                        tooltip: 'Cetak Faktur',
-                        color: AppColors.brand,
-                        onPressed: () => bukaFaktur(context, t, penjualan: pj),
+                  return DataRow(
+                    cells: [
+                      sel('${i + 1}'),
+                      sel(tgl(t.tanggal)),
+                      sel(t.kode),
+                      sel(t.pihak),
+                      sel(daerahDari(t)),
+                      sel('${t.items.length}'),
+                      DataCell(
+                        t.adaRetur
+                            ? Tooltip(
+                                message: 'Faktur ${rupiah(t.totalFaktur)} − retur ${rupiah(t.nilaiRetur)}',
+                                child: Text(
+                                  '${rupiah(t.total)} (retur)',
+                                  style: const TextStyle(color: AppColors.orange),
+                                ),
+                              )
+                            : Text(rupiah(t.total)),
                       ),
-                      AksiButton(
-                        icon: Icons.visibility_outlined,
-                        tooltip: 'Detail',
-                        onPressed: () => showDialog(
-                            context: context, builder: (_) => DetailTransaksiDialog(t: t, penjualan: pj)),
-                      ),
-                      if (!t.lunas)
-                        AksiButton(
-                          icon: Icons.check_circle_outline,
-                          tooltip: 'Tandai Lunas',
-                          color: AppColors.green,
-                          onPressed: () {
-                            s.ubahStatus(t, 'Lunas');
-                            toast(context, '${t.kode} ditandai lunas');
-                          },
+                      DataCell(_StatusJatuhTempo(t)),
+                      DataCell(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AksiButton(
+                              icon: t.sudahDicetak ? Icons.print : Icons.print_outlined,
+                              tooltip: t.sudahDicetak
+                                  ? 'Cetak ulang (dicetak ${tgl(t.dicetakPada!)})'
+                                  : 'Cetak Faktur',
+                              color: AppColors.brand,
+                              onPressed: () => bukaFaktur(context, t, penjualan: pj),
+                            ),
+                            AksiButton(
+                              icon: Icons.visibility_outlined,
+                              tooltip: 'Detail',
+                              onPressed: () => showDialog(
+                                context: context,
+                                builder: (_) => DetailTransaksiDialog(t: t, penjualan: pj),
+                              ),
+                            ),
+                            if (bolehRetur)
+                              AksiButton(
+                                icon: Icons.assignment_return_outlined,
+                                tooltip: 'Retur',
+                                color: AppColors.orange,
+                                onPressed: () => bukaFormRetur(context, t, penjualan: pj),
+                              ),
+                            if (!t.lunas)
+                              AksiButton(
+                                icon: Icons.check_circle_outline,
+                                tooltip: 'Tandai Lunas',
+                                color: AppColors.green,
+                                onPressed: () {
+                                  s.ubahStatus(t, 'Lunas');
+                                  toast(context, '${t.kode} ditandai lunas');
+                                },
+                              ),
+                            AksiButton(
+                              icon: t.sudahDicetak ? Icons.lock_outline : Icons.delete_outline,
+                              tooltip: t.sudahDicetak ? 'Sudah dicetak — hapus perlu persetujuan Owner' : 'Hapus',
+                              color: AppColors.red,
+                              onPressed: () async {
+                                final owner = AuthScope.read(context).user?.role == 'Owner';
+                                if (t.sudahDicetak && !owner) {
+                                  toast(
+                                    context,
+                                    'Faktur ${t.kode} sudah dicetak, jadi tidak bisa dihapus. '
+                                    'Minta persetujuan Owner.',
+                                    error: true,
+                                  );
+                                  return;
+                                }
+                                final ok = await konfirmasi(
+                                  context,
+                                  t.sudahDicetak
+                                      ? 'Faktur ${t.kode} SUDAH DICETAK pada ${tgl(t.dicetakPada!)} '
+                                          '${jam(t.dicetakPada!)}. Sebagai Owner, setujui penghapusan? '
+                                          'Stok barang akan dikembalikan seperti semula.'
+                                      : 'Hapus transaksi ${t.kode}? Stok barang akan dikembalikan seperti semula.',
+                                  tombol: t.sudahDicetak ? 'Setujui & Hapus' : 'Hapus',
+                                );
+                                if (!ok) return;
+                                final e = await s.hapusTransaksi(t, isPenjualan: pj);
+                                if (!context.mounted) return;
+                                toast(context, e ?? '${t.kode} dihapus', error: e != null);
+                              },
+                            ),
+                          ],
                         ),
-                      AksiButton(
-                        icon: Icons.delete_outline,
-                        tooltip: 'Hapus',
-                        color: AppColors.red,
-                        onPressed: () async {
-                          final ok = await konfirmasi(context,
-                              'Hapus transaksi ${t.kode}? Stok barang akan dikembalikan seperti semula.');
-                          if (!ok) return;
-                          final e = await s.hapusTransaksi(t, isPenjualan: pj);
-                          if (!context.mounted) return;
-                          toast(context, e ?? '${t.kode} dihapus', error: e != null);
-                        },
                       ),
-                    ])),
-                  ]);
+                    ],
+                  );
                 },
               ),
             ],
@@ -202,13 +261,15 @@ class _TransaksiPageState extends State<TransaksiPage> {
   }
 
   Future<void> _tambah(BuildContext context) async {
-    final t = await showDialog<Transaksi>(
+    final hasil = await showDialog<HasilTransaksi>(
       context: context,
       barrierDismissible: false,
       builder: (_) => TransaksiFormDialog(penjualan: pj),
     );
-    if (t == null || !context.mounted) return;
+    if (hasil == null || !context.mounted) return;
+    final t = hasil.t;
     toast(context, 'Transaksi ${t.kode} tersimpan (${rupiah(t.total)})');
+    if (!hasil.cetak) return;
     try {
       await cetakFaktur(context, t, penjualan: pj);
     } catch (e) {
@@ -218,11 +279,47 @@ class _TransaksiPageState extends State<TransaksiPage> {
   }
 }
 
+/// Status bayar; yang belum lunas menampilkan jatuh temponya (merah kalau lewat).
+class _StatusJatuhTempo extends StatelessWidget {
+  const _StatusJatuhTempo(this.t);
+
+  final Transaksi t;
+
+  @override
+  Widget build(BuildContext context) {
+    final j = t.jatuhTempo;
+    if (t.lunas || j == null) return StatusBadge(t.status);
+    final lewat = t.jatuhTempoLewat();
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        StatusBadge(t.status),
+        const SizedBox(height: 2),
+        Text(
+          '${lewat ? 'Lewat' : 'Tempo'} ${tgl(j)}',
+          style: TextStyle(
+            fontSize: 11.5,
+            color: lewat ? AppColors.red : AppColors.muted,
+            fontWeight: lewat ? FontWeight.w600 : FontWeight.normal,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Hasil form transaksi: transaksi yang tersimpan dan apakah fakturnya langsung dicetak.
+typedef HasilTransaksi = ({Transaksi t, bool cetak});
+
 /// Angka persen boleh memakai koma, mis. "2,5" (bukan pemisah ribuan).
 double parsePersen(String s) => double.tryParse(s.replaceAll(',', '.').trim()) ?? 0;
 
 /// Input persen: angka dengan satu koma/titik desimal.
 final _formatPersen = [FilteringTextInputFormatter.allow(RegExp(r'^\d{0,3}([.,]\d{0,2})?'))];
+
+/// Input diskon barang: persen tunggal atau bertingkat, mis. "10+10+10".
+final _formatDiskonBertingkat = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,+]'))];
 
 class _BarisItem {
   String? kode;
@@ -241,7 +338,10 @@ class _BarisItem {
   int get q => int.tryParse(qty.text) ?? 0;
   int get qDasar => q * isi;
   double get h => parseAngka(harga.text);
-  double get d => parsePersen(diskon.text);
+  /// Diskon efektif (%), mis. "10+10+10" = 27,1%. Null kalau isiannya salah.
+  double? get dValid => diskonBertingkat(diskon.text);
+  double get d => dValid ?? 0;
+  bool get bertingkat => diskon.text.contains('+');
   double get bruto => qDasar * h;
   double get subtotal => bruto * (1 - d.clamp(0, 100) / 100);
 
@@ -254,18 +354,24 @@ class _BarisItem {
 
 /// Form penjualan/pembelian. Dengan [pesanan] true, form yang sama dipakai sales
 /// untuk mengambil pesanan outlet (disimpan sebagai pesanan Baru, stok belum
-/// berubah sampai admin memprosesnya).
+/// berubah sampai admin memprosesnya). Dengan [pesananPembelian] true, form
+/// dipakai admin untuk memesan barang ke supplier. [dariPesanan] mengisi form
+/// penerimaan barang (pembelian) dari pesanan pembelian.
 class TransaksiFormDialog extends StatefulWidget {
   const TransaksiFormDialog({
     super.key,
     required this.penjualan,
     this.pesanan = false,
+    this.pesananPembelian = false,
+    this.dariPesanan,
     this.outletAwal,
     this.kodeKunjungan,
   });
 
   final bool penjualan;
   final bool pesanan;
+  final bool pesananPembelian;
+  final PesananPembelian? dariPesanan;
 
   /// Outlet yang sudah terisi (mis. tempat sales sedang berkunjung) dan nomor
   /// kunjungannya, supaya pesanan tercatat atas kunjungan itu.
@@ -279,7 +385,12 @@ class TransaksiFormDialog extends StatefulWidget {
 class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
   DateTime tanggal = DateUtils.dateOnly(DateTime.now());
   String? pihak;
-  String status = 'Lunas';
+
+  /// Termin pembayaran (hari): 0 = Kontan (lunas), 30 / 60 = Kredit
+  /// (piutang/hutang dengan jatuh tempo tanggal + termin).
+  int termin = 0;
+  String get status => termin == 0 ? 'Lunas' : (pj ? 'Piutang' : 'Hutang');
+  DateTime get jatuhTempo => tanggal.add(Duration(days: termin));
   final catatan = TextEditingController();
   final daerah = TextEditingController();
   final diskonFaktur = TextEditingController();
@@ -292,16 +403,42 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
 
   bool get pj => widget.penjualan;
   bool get pesanan => widget.pesanan;
+  bool get pesananBeli => widget.pesananPembelian;
+
+  /// Status pembayaran & jatuh tempo hanya untuk transaksi (bukan pesanan).
+  bool get adaPembayaran => !pesanan && !pesananBeli;
   bool _awalDiisi = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final outlet = widget.outletAwal;
+    final outlet = widget.outletAwal ?? widget.dariPesanan?.supplier;
     if (!_awalDiisi && outlet != null) {
       _awalDiisi = true;
       pihak = outlet;
       daerah.text = AppScope.read(context).cariKontak(!pj, outlet)?.daerah ?? '';
+      // Penerimaan dari pesanan pembelian: barang & qty mengikuti pesanan (bisa diubah).
+      termin = AppScope.read(context).cariKontak(!pj, outlet)?.termin ?? 0;
+      final pp = widget.dariPesanan;
+      if (pp != null) {
+        rows
+          ..clear()
+          ..addAll([
+            for (final i in pp.items)
+              _BarisItem()
+                ..kode = i.kodeBarang
+                ..satuan = i.isi > 1 ? i.satuan : null
+                ..isi = i.isi
+                ..qty.text = '${i.qty}'
+                ..harga.text = (i.harga / i.isi).round().toString()
+                ..diskon.text = i.diskon > 0 ? _teksAngka(i.diskon) : '',
+            _BarisItem(),
+          ]);
+        if (pp.diskon > 0) {
+          modeDiskon = 'Rp';
+          diskonFaktur.text = pp.diskon.round().toString();
+        }
+      }
     }
   }
 
@@ -329,142 +466,194 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     final total = subtotal - potongan;
     final bruto = rows.fold<double>(0, (a, r) => a + r.bruto);
     final hemat = bruto - total;
-    final bolehUbahHarga = AuthScope.of(context).bolehUbahBarang;
+    // Penjualan: harga jual tetap sesuai Data Barang (semua role); potongan
+    // lewat diskon per barang / diskon faktur sesuai program atau qty.
+    final bolehUbahHarga = !pj && AuthScope.of(context).bolehUbahBarang;
 
     return FormDialog(
       // Dengan database, nomor final dibuat saat disimpan (bisa beda kalau ada
       // kasir lain yang menyimpan lebih dulu).
-      title: pesanan ? 'Pesanan Baru — ${s.kodePesananBaru}' : '${pj ? 'Penjualan' : 'Pembelian'} Baru — $kode',
+      title: pesanan
+          ? 'Pesanan Baru — ${s.kodePesananBaru}'
+          : pesananBeli
+          ? 'Pesanan Pembelian Baru — ${s.kodePesananPembelianBaru}'
+          : widget.dariPesanan != null
+          ? 'Penerimaan Barang — $kode (pesanan ${widget.dariPesanan!.kode})'
+          : '${pj ? 'Penjualan' : 'Pembelian'} Baru — $kode',
       maxWidth: 860,
       error: error,
       menyimpan: menyimpan,
       // Transaksi disimpan dulu, lalu dialog cetak faktur langsung terbuka.
-      labelSimpan: pesanan ? 'Simpan Pesanan' : 'Simpan & Cetak',
-      ikonSimpan: pesanan ? Icons.save_outlined : Icons.print_outlined,
+      labelSimpan: pesanan || pesananBeli ? 'Simpan Pesanan' : 'Simpan & Cetak',
+      ikonSimpan: pesanan || pesananBeli ? Icons.save_outlined : Icons.print_outlined,
       onSave: () => _simpan(s, kode),
+      // Transaksi: "Simpan" saja atau "Simpan & Cetak" faktur.
+      onSimpanSaja: adaPembayaran ? () => _simpan(s, kode, cetak: false) : null,
       footer: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           if (hemat > 0)
-            Text('Subtotal ${rupiah(bruto)} · Diskon −${rupiah(hemat)}',
-                style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
-          Text('Total: ${rupiah(total)}',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.brand)),
+            Text(
+              'Subtotal ${rupiah(bruto)} · Diskon −${rupiah(hemat)}',
+              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+            ),
+          Text(
+            'Total: ${rupiah(total)}',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.brand),
+          ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(spacing: 12, runSpacing: 12, children: [
-            // Pesanan sales memakai waktu saat disimpan, jadi tanggal tidak diisi.
-            if (!pesanan)
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              // Pesanan sales memakai waktu saat disimpan, jadi tanggal tidak diisi.
+              if (!pesanan)
+                SizedBox(
+                  width: lebar(200),
+                  child: DateField(label: 'Tanggal', value: tanggal, onChanged: (d) => setState(() => tanggal = d)),
+                ),
               SizedBox(
-                width: lebar(200),
-                child: DateField(
-                    label: 'Tanggal', value: tanggal, onChanged: (d) => setState(() => tanggal = d)),
-              ),
-            SizedBox(
-              width: lebar(280),
-              // Bisa diketik untuk mencari; daftar muncul saat kolom diklik.
-              child: Autocomplete<String>(
-                initialValue: TextEditingValue(text: widget.outletAwal ?? ''),
-                optionsBuilder: (v) {
-                  final q = v.text.trim().toLowerCase();
-                  return daftarPihak.where((p) => p.toLowerCase().contains(q)).take(30);
-                },
-                onSelected: (v) => _pilihPihak(s, v),
-                fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
-                  controller: controller,
-                  focusNode: focus,
-                  onSubmitted: (_) => onSubmit(),
-                  // Nama yang diketik lengkap (tanpa memilih dari daftar) tetap dianggap dipilih.
-                  onChanged: (v) {
-                    final q = v.trim().toLowerCase();
-                    final cocok = daftarPihak.where((p) => p.toLowerCase() == q).firstOrNull;
-                    if (cocok != pihak) _pilihPihak(s, cocok);
+                width: lebar(280),
+                // Bisa diketik untuk mencari; daftar muncul saat kolom diklik.
+                child: Autocomplete<String>(
+                  initialValue: TextEditingValue(text: widget.outletAwal ?? widget.dariPesanan?.supplier ?? ''),
+                  optionsBuilder: (v) {
+                    final q = v.text.trim().toLowerCase();
+                    return daftarPihak.where((p) => p.toLowerCase().contains(q)).take(30);
                   },
-                  decoration: InputDecoration(
-                    labelText: pesanan ? 'Outlet / Pelanggan' : (pj ? 'Pelanggan' : 'Supplier'),
-                    hintText: 'Ketik nama ${pesanan ? 'outlet' : (pj ? 'pelanggan' : 'supplier')}',
-                    suffixIcon: const Icon(Icons.search, size: 20),
+                  onSelected: (v) => _pilihPihak(s, v),
+                  fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
+                    controller: controller,
+                    focusNode: focus,
+                    onSubmitted: (_) => onSubmit(),
+                    // Nama yang diketik lengkap (tanpa memilih dari daftar) tetap dianggap dipilih.
+                    onChanged: (v) {
+                      final q = v.trim().toLowerCase();
+                      final cocok = daftarPihak.where((p) => p.toLowerCase() == q).firstOrNull;
+                      if (cocok != pihak) _pilihPihak(s, cocok);
+                    },
+                    decoration: InputDecoration(
+                      labelText: pesanan ? 'Outlet / Pelanggan' : (pj ? 'Pelanggan' : 'Supplier'),
+                      hintText: 'Ketik nama ${pesanan ? 'outlet' : (pj ? 'pelanggan' : 'supplier')}',
+                      suffixIcon: const Icon(Icons.search, size: 20),
+                    ),
                   ),
                 ),
               ),
-            ),
-            SizedBox(
-              width: lebar(200),
-              // Terisi otomatis dari daerah pelanggan; bisa diubah (mis. pelanggan UMUM).
-              child: SaranField(
-                controller: daerah,
-                saran: () => {...s.daerahTerpakai, ...AppState.daerahSaran},
-                label: 'Daerah',
-                hint: 'mis. Banda Aceh',
-                icon: Icons.place_outlined,
-              ),
-            ),
-            if (!pesanan)
-              SizedBox(
-                width: lebar(180),
-                child: DropdownButtonFormField<String>(
-                  initialValue: status,
-                  decoration: const InputDecoration(labelText: 'Status Pembayaran'),
-                  items: [
-                    for (final st in ['Lunas', pj ? 'Piutang' : 'Hutang'])
-                      DropdownMenuItem(value: st, child: Text(st)),
-                  ],
-                  onChanged: (v) => setState(() => status = v ?? 'Lunas'),
+              if (!pesananBeli)
+                SizedBox(
+                  width: lebar(200),
+                  // Terisi otomatis dari daerah pelanggan; bisa diubah (mis. pelanggan UMUM).
+                  child: SaranField(
+                    controller: daerah,
+                    saran: () => {...s.daerahTerpakai, ...AppState.daerahSaran},
+                    label: 'Daerah',
+                    hint: 'mis. Banda Aceh',
+                    icon: Icons.place_outlined,
+                  ),
                 ),
-              ),
-          ]),
+              if (adaPembayaran)
+                SizedBox(
+                  width: lebar(200),
+                  child: DropdownButtonFormField<int>(
+                    key: ValueKey('termin-$termin'),
+                    isExpanded: true,
+                    initialValue: terminPembayaran.contains(termin) ? termin : 0,
+                    decoration: InputDecoration(
+                      labelText: 'Pembayaran',
+                      // Kredit: jatuh tempo dihitung otomatis dari tanggal transaksi.
+                      helperText: termin == 0 ? 'Lunas saat transaksi' : 'Jatuh tempo ${tgl(jatuhTempo)}',
+                    ),
+                    items: [
+                      for (final h in terminPembayaran) DropdownMenuItem(value: h, child: Text(teksTermin(h))),
+                    ],
+                    onChanged: (v) => setState(() => termin = v ?? 0),
+                  ),
+                ),
+            ],
+          ),
           const SizedBox(height: 20),
           const Text('Daftar Barang', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           // Baris kosong baru muncul otomatis setelah barang di baris terakhir dipilih.
           for (final (i, r) in rows.indexed) _baris(s, i, r, bolehUbahHarga),
           if (!bolehUbahHarga)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Row(children: [
-                Icon(Icons.lock_outline, size: 15, color: AppColors.muted),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text('Harga mengikuti harga jual di data barang dan tidak dapat diubah oleh Sales.',
-                      style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
-                ),
-              ]),
-            ),
-          const SizedBox(height: 8),
-          Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SizedBox(
-              width: lebar(240),
-              child: TextField(
-                controller: diskonFaktur,
-                inputFormatters: modeDiskon == '%' ? _formatPersen : hanyaAngka,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: 'Diskon Faktur',
-                  hintText: 'opsional',
-                  prefixText: modeDiskon == 'Rp' ? 'Rp ' : null,
-                  suffixText: modeDiskon == '%' ? '%' : null,
-                  helperText: potongan > 0 ? 'Potongan ${rupiah(potongan)}' : null,
-                ),
-                onChanged: (_) => setState(() {}),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.lock_outline, size: 15, color: AppColors.muted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      pj
+                          ? 'Harga jual tetap sesuai Data Barang. Potongan harga diisi lewat Disc % '
+                              'atau Diskon Faktur sesuai program / jumlah pembelian.'
+                          : 'Harga mengikuti harga beli di data barang.',
+                      style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+                    ),
+                  ),
+                ],
               ),
             ),
-            SegmentedButton<String>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: '%', label: Text('%')),
-                ButtonSegment(value: 'Rp', label: Text('Rp')),
-              ],
-              selected: {modeDiskon},
-              onSelectionChanged: (v) => setState(() {
-                modeDiskon = v.first;
-                diskonFaktur.clear();
-              }),
+          if (pesananBeli)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, size: 15, color: AppColors.muted),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Harga & diskon di pesanan adalah perkiraan; saat barang diterima bisa disesuaikan '
+                      'dengan nota supplier.',
+                      style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ]),
+          const SizedBox(height: 8),
+          Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: lebar(240),
+                  child: TextField(
+                    controller: diskonFaktur,
+                    inputFormatters: modeDiskon == '%' ? _formatPersen : hanyaAngka,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'Diskon Faktur',
+                      hintText: 'opsional',
+                      prefixText: modeDiskon == 'Rp' ? 'Rp ' : null,
+                      suffixText: modeDiskon == '%' ? '%' : null,
+                      helperText: potongan > 0 ? 'Potongan ${rupiah(potongan)}' : null,
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: '%', label: Text('%')),
+                    ButtonSegment(value: 'Rp', label: Text('Rp')),
+                  ],
+                  selected: {modeDiskon},
+                  onSelectionChanged: (v) => setState(() {
+                    modeDiskon = v.first;
+                    diskonFaktur.clear();
+                  }),
+                ),
+              ],
+            ),
           const SizedBox(height: 12),
           TextField(
             controller: catatan,
@@ -475,12 +664,21 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     );
   }
 
-  /// Memilih pelanggan/supplier; daerahnya ikut terisi otomatis (masih bisa diubah).
+  /// Memilih pelanggan/supplier; daerah & termin pembayarannya ikut terisi
+  /// otomatis (masih bisa diubah).
   void _pilihPihak(AppState s, String? nama) {
-    setState(() => pihak = nama);
-    final d = nama == null ? '' : (s.cariKontak(!pj, nama)?.daerah ?? '');
+    final k = nama == null ? null : s.cariKontak(!pj, nama);
+    setState(() {
+      pihak = nama;
+      if (k != null) termin = k.termin;
+    });
+    final d = k?.daerah ?? '';
     if (d.isNotEmpty) daerah.text = d;
   }
+
+  /// 27.1 -> "27,1"; 10 -> "10".
+  static String _teksAngka(double v) =>
+      v == v.roundToDouble() ? '${v.round()}' : v.toString().replaceAll('.', ',');
 
   /// Potongan faktur dalam rupiah dari isian diskon faktur.
   double _potongan(double subtotal) {
@@ -492,8 +690,22 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
 
   static String _labelBarang(Barang b) => '${b.kode} — ${b.nama}';
 
+  /// Barang yang bisa dipilih di form. Penjualan: semua barang. Pembelian /
+  /// pesanan pembelian: hanya barang supplier terpilih (supplier utama di
+  /// Data Barang atau pernah dibeli dari supplier itu); kosong sebelum
+  /// supplier dipilih.
+  List<Barang> _barangPilihan(AppState s) {
+    if (pj) return s.barang;
+    final sup = pihak;
+    if (sup == null) return const [];
+    final per = s.supplierPerBarang;
+    return [for (final b in s.barang) if (per[b.kode]?.contains(sup) ?? false) b];
+  }
+
   Widget _baris(AppState s, int i, _BarisItem r, bool bolehUbahHarga) {
     final b = r.kode == null ? null : s.cariBarang(r.kode!);
+    // Pembelian: hanya barang yang dijual supplier terpilih.
+    final daftar = _barangPilihan(s);
 
     // Kolom cari (bukan dropdown) supaya ribuan barang tidak dimuat
     // sekaligus; hanya 30 hasil teratas yang ditampilkan.
@@ -503,8 +715,8 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
       optionsBuilder: (v) {
         final q = v.text.trim().toLowerCase();
         final hasil = q.isEmpty
-            ? s.barang
-            : s.barang.where((e) => e.kode.toLowerCase().contains(q) || e.nama.toLowerCase().contains(q));
+            ? daftar
+            : daftar.where((e) => e.kode.toLowerCase().contains(q) || e.nama.toLowerCase().contains(q));
         return hasil.take(30);
       },
       onSelected: (b) => setState(() {
@@ -524,8 +736,15 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
         decoration: InputDecoration(
           labelText: 'Barang ${i + 1}',
           hintText: 'Ketik kode / nama barang',
+          helperMaxLines: 2,
           helperText: b == null
-              ? null
+              ? (pj
+                  ? null
+                  : pihak == null
+                  ? 'Pilih supplier dulu'
+                  : daftar.isEmpty
+                  ? 'Supplier ini belum punya daftar barang (atur di Data Supplier)'
+                  : null)
               : 'Stok: ${angka(b.stok)} ${b.satuan}${b.stokDalamDus() == null ? '' : ' (${b.stokDalamDus()})'}',
         ),
       ),
@@ -541,9 +760,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
               isDense: true,
               borderRadius: BorderRadius.circular(10),
               style: const TextStyle(color: AppColors.brand, fontWeight: FontWeight.w600, fontSize: 14),
-              items: [
-                for (final st in b.satuanTersedia) DropdownMenuItem(value: st.nama, child: Text(st.nama)),
-              ],
+              items: [for (final st in b.satuanTersedia) DropdownMenuItem(value: st.nama, child: Text(st.nama))],
               onChanged: (v) => setState(() {
                 // Harga tetap per satuan dasar; jumlah = qty × isi × harga.
                 r.satuan = v;
@@ -578,27 +795,40 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     );
     final diskon = TextField(
       controller: r.diskon,
-      inputFormatters: _formatPersen,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      decoration: const InputDecoration(labelText: 'Disc', suffixText: '%', hintText: '0'),
+      inputFormatters: _formatDiskonBertingkat,
+      keyboardType: TextInputType.text,
+      decoration: InputDecoration(
+        labelText: 'Disc %',
+        hintText: '10+10',
+        helperText: r.bertingkat && r.dValid != null ? '= ${persen(r.d)}' : null,
+        errorText: r.dValid == null ? 'maks. 100' : null,
+      ),
       onChanged: (_) => setState(() {}),
     );
-    final subtotal = Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-      Text(rupiah(r.subtotal), textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w600)),
-      if (r.d > 0 && r.bruto > 0)
-        Text(rupiah(r.bruto),
-            style: const TextStyle(
-                color: AppColors.muted, fontSize: 11.5, decoration: TextDecoration.lineThrough)),
-    ]);
+    final subtotal = Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(
+          rupiah(r.subtotal),
+          textAlign: TextAlign.right,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        if (r.d > 0 && r.bruto > 0)
+          Text(
+            rupiah(r.bruto),
+            style: const TextStyle(color: AppColors.muted, fontSize: 11.5, decoration: TextDecoration.lineThrough),
+          ),
+      ],
+    );
     final hapus = IconButton(
       tooltip: 'Hapus baris',
       // Baris kosong terakhir (tempat mengisi barang berikutnya) tidak perlu dihapus.
       onPressed: identical(r, rows.last) && r.kode == null
           ? null
           : () => setState(() {
-                rows.removeAt(i).dispose();
-                if (rows.isEmpty || rows.last.kode != null) rows.add(_BarisItem());
-              }),
+              rows.removeAt(i).dispose();
+              if (rows.isEmpty || rows.last.kode != null) rows.add(_BarisItem());
+            }),
       icon: const Icon(Icons.close, color: AppColors.red),
     );
 
@@ -608,73 +838,92 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
         ? null
         : Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Wrap(spacing: 8, runSpacing: 6, children: [
-              if (isi > 1)
-                _InfoChip(
-                  icon: Icons.inventory_2_outlined,
-                  teks: '${angka(r.q)} $satuan = ${angka(r.qDasar)} ${b.satuan}'
-                      '  ·  ${angka(r.qDasar)} × ${rupiah(r.h)} = ${rupiah(r.bruto)}',
-                  keterangan: b.keteranganIsi(satuan!),
-                ),
-              if (stokKurang)
-                _InfoChip(
-                  icon: Icons.warning_amber_rounded,
-                  teks: 'Stok tidak cukup: tersedia ${angka(b.stok)} ${b.satuan}',
-                  peringatan: true,
-                ),
-            ]),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (isi > 1)
+                  _InfoChip(
+                    icon: Icons.inventory_2_outlined,
+                    teks:
+                        '${angka(r.q)} $satuan = ${angka(r.qDasar)} ${b.satuan}'
+                        '  ·  ${angka(r.qDasar)} × ${rupiah(r.h)} = ${rupiah(r.bruto)}',
+                    keterangan: b.keteranganIsi(satuan!),
+                  ),
+                if (stokKurang)
+                  _InfoChip(
+                    icon: Icons.warning_amber_rounded,
+                    teks: 'Stok tidak cukup: tersedia ${angka(b.stok)} ${b.satuan}',
+                    peringatan: true,
+                  ),
+              ],
+            ),
           );
 
     return Padding(
       key: ObjectKey(r),
       padding: const EdgeInsets.only(bottom: 12),
-      child: LayoutBuilder(builder: (context, c) {
-        // Layar sempit: barang di atas, lalu qty + harga, lalu diskon + subtotal + hapus.
-        if (c.maxWidth < 600) {
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            barang,
-            const SizedBox(height: 10),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: qty),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          // Layar sempit: barang di atas, lalu qty + harga, lalu diskon + subtotal + hapus.
+          if (c.maxWidth < 600) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                barang,
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: qty),
+                    const SizedBox(width: 8),
+                    Expanded(child: harga),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    SizedBox(width: 110, child: diskon),
+                    const SizedBox(width: 12),
+                    Expanded(child: subtotal),
+                    hapus,
+                  ],
+                ),
+                ?info,
+              ],
+            );
+          }
+          final baris = Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 5, child: barang),
               const SizedBox(width: 8),
-              Expanded(child: harga),
-            ]),
-            const SizedBox(height: 10),
-            Row(children: [
-              SizedBox(width: 90, child: diskon),
-              const SizedBox(width: 12),
-              Expanded(child: subtotal),
+              Expanded(flex: 3, child: qty),
+              const SizedBox(width: 8),
+              Expanded(flex: 3, child: harga),
+              const SizedBox(width: 8),
+              Expanded(flex: 2, child: diskon),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 3,
+                child: Padding(padding: const EdgeInsets.only(top: 12), child: subtotal),
+              ),
               hapus,
-            ]),
-            ?info,
-          ]);
-        }
-        final baris = Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(flex: 5, child: barang),
-            const SizedBox(width: 8),
-            Expanded(flex: 3, child: qty),
-            const SizedBox(width: 8),
-            Expanded(flex: 3, child: harga),
-            const SizedBox(width: 8),
-            Expanded(flex: 2, child: diskon),
-            const SizedBox(width: 8),
-            Expanded(flex: 3, child: Padding(padding: const EdgeInsets.only(top: 12), child: subtotal)),
-            hapus,
-          ],
-        );
-        return info == null
-            ? baris
-            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [baris, info]);
-      }),
+            ],
+          );
+          return info == null ? baris : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [baris, info]);
+        },
+      ),
     );
   }
 
-  Future<void> _simpan(AppState s, String kode) async {
-    final bolehUbahHarga = AuthScope.read(context).bolehUbahBarang;
+  Future<void> _simpan(AppState s, String kode, {bool cetak = true}) async {
+    final bolehUbahHarga = !pj && AuthScope.read(context).bolehUbahBarang;
     String? err;
     final items = <ItemTransaksi>[];
+    if (adaPembayaran && status != 'Lunas' && jatuhTempo.isBefore(tanggal)) {
+      err = 'Jatuh tempo tidak boleh sebelum tanggal transaksi.';
+    }
     if (pihak == null) {
       err = pesanan
           ? 'Pilih outlet dari daftar pelanggan. Outlet baru ditambahkan lewat check-in atau menu Data Pelanggan.'
@@ -686,22 +935,24 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
       if (b == null) continue;
       final isi = b.isiSatuan(r.satuan ?? b.satuan);
       // Harga di form per satuan dasar; disimpan per satuan transaksi (mis. per Dus = × isi).
-      // Sales selalu memakai harga jual dari data barang.
-      final harga = (bolehUbahHarga ? r.h : b.hargaJual) * isi;
+      // Penjualan selalu memakai harga jual dari data barang.
+      final harga = (bolehUbahHarga ? r.h : (pj ? b.hargaJual : b.hargaBeli)) * isi;
       if (r.q <= 0) err ??= 'Jumlah ${b.nama} harus lebih dari 0.';
       if (harga <= 0) err ??= 'Harga ${b.nama} belum diisi.';
-      if (r.d > 100) err ??= 'Diskon ${b.nama} tidak boleh lebih dari 100%.';
-      items.add(ItemTransaksi(
-        kodeBarang: b.kode,
-        namaBarang: b.nama,
-        satuan: isi > 1 ? r.satuan! : b.satuan,
-        qty: r.q,
-        harga: harga,
-        diskon: r.d,
-        isi: isi,
-        satuanDasar: b.satuan,
-        hargaPokok: b.hargaBeli * isi,
-      ));
+      if (r.dValid == null) err ??= 'Diskon ${b.nama} salah. Isi persen, mis. 10 atau 10+10+10 (maks. 100).';
+      items.add(
+        ItemTransaksi(
+          kodeBarang: b.kode,
+          namaBarang: b.nama,
+          satuan: isi > 1 ? r.satuan! : b.satuan,
+          qty: r.q,
+          harga: harga,
+          diskon: r.d,
+          isi: isi,
+          satuanDasar: b.satuan,
+          hargaPokok: b.hpp * isi,
+        ),
+      );
     }
     if (items.isEmpty) err ??= 'Tambahkan minimal satu barang.';
     final subtotal = items.fold<double>(0, (a, i) => a + i.subtotal);
@@ -745,6 +996,32 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
       return;
     }
 
+    if (pesananBeli) {
+      final p = PesananPembelian(
+        kode: s.kodePesananPembelianBaru,
+        tanggal: tanggal,
+        supplier: pihak!,
+        items: items,
+        catatan: catatan.text.trim(),
+        diskon: _potongan(subtotal),
+      );
+      setState(() {
+        menyimpan = true;
+        error = null;
+      });
+      final e = await s.simpanPesananPembelian(p);
+      if (!mounted) return;
+      if (e != null) {
+        setState(() {
+          menyimpan = false;
+          error = e;
+        });
+        return;
+      }
+      Navigator.pop(context, p);
+      return;
+    }
+
     final t = Transaksi(
       kode: kode,
       tanggal: tanggal,
@@ -754,6 +1031,8 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
       catatan: catatan.text.trim(),
       daerah: s.rapikanDaerah(daerah.text),
       diskon: _potongan(subtotal),
+      jatuhTempo: status == 'Lunas' ? null : jatuhTempo,
+      kodePesanan: widget.dariPesanan?.kode,
     );
     setState(() {
       menyimpan = true;
@@ -768,7 +1047,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
       });
       return;
     }
-    Navigator.pop(context, t);
+    Navigator.pop(context, (t: t, cetak: cetak));
   }
 }
 
@@ -790,20 +1069,31 @@ class _InfoChip extends StatelessWidget {
         color: peringatan ? const Color(0xFFFFF7ED) : AppColors.brandSoft,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 16, color: warna),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text.rich(
-            TextSpan(children: [
-              TextSpan(text: teks, style: TextStyle(color: warna, fontWeight: FontWeight.w600)),
-              if (keterangan != null)
-                TextSpan(text: '   ($keterangan)', style: const TextStyle(color: AppColors.muted)),
-            ]),
-            style: const TextStyle(fontSize: 12.5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: warna),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: teks,
+                    style: TextStyle(color: warna, fontWeight: FontWeight.w600),
+                  ),
+                  if (keterangan != null)
+                    TextSpan(
+                      text: '   ($keterangan)',
+                      style: const TextStyle(color: AppColors.muted),
+                    ),
+                ],
+              ),
+              style: const TextStyle(fontSize: 12.5),
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -814,28 +1104,56 @@ class DetailTransaksiDialog extends StatelessWidget {
   final Transaksi t;
   final bool penjualan;
 
+  /// "Masih Berlaku" / "Kedaluwarsa" beserta tanggal akhir garansi.
+  static DataCell _selGaransi(ItemTransaksi i) {
+    final berlaku = i.garansiBerlaku();
+    if (berlaku == null) return sel('-', color: AppColors.muted);
+    return DataCell(
+      Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            berlaku ? 'Masih Berlaku' : 'Kedaluwarsa',
+            style: TextStyle(fontWeight: FontWeight.w600, color: berlaku ? AppColors.green : AppColors.red),
+          ),
+          Text('s.d. ${tgl(i.garansiSampai!)}', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     Widget info(String k, Widget v) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(children: [
-            SizedBox(width: 110, child: Text(k, style: const TextStyle(color: AppColors.muted))),
-            v,
-          ]),
-        );
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 110,
+            child: Text(k, style: const TextStyle(color: AppColors.muted)),
+          ),
+          v,
+        ],
+      ),
+    );
     Widget ringkas(String k, String v) => Padding(
-          padding: const EdgeInsets.only(bottom: 2),
-          child: Row(children: [
-            const Spacer(),
-            Text('$k  ', style: const TextStyle(color: AppColors.muted)),
-            Text(v),
-          ]),
-        );
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Row(
+        children: [
+          const Spacer(),
+          Text('$k  ', style: const TextStyle(color: AppColors.muted)),
+          Text(v),
+        ],
+      ),
+    );
     final adaDiskonBarang = t.items.any((i) => i.diskon > 0);
+    // Garansi dihitung dari tanggal penjualan + masa garansi barang (BAB 1: 1 tahun).
+    final adaGaransi = penjualan && t.items.any((i) => i.garansiSampai != null);
     return AlertDialog(
       title: Text('Detail ${t.kode}'),
       content: SizedBox(
-        width: 640,
+        width: adaGaransi ? 800 : 640,
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -845,6 +1163,15 @@ class DetailTransaksiDialog extends StatelessWidget {
               info(penjualan ? 'Pelanggan' : 'Supplier', Text(t.pihak)),
               info('Daerah', Text(AppScope.read(context).daerahTransaksi(t, penjualan: penjualan))),
               info('Status', StatusBadge(t.status)),
+              if (t.jatuhTempo != null && !t.lunas)
+                info(
+                  'Jatuh Tempo',
+                  Text(
+                    tglBulan(t.jatuhTempo!) + (t.jatuhTempoLewat() ? '  (sudah lewat)' : ''),
+                    style: TextStyle(color: t.jatuhTempoLewat() ? AppColors.red : null),
+                  ),
+                ),
+              if (t.kodePesanan != null) info(penjualan ? 'No. Pesanan' : 'Pesanan Pembelian', Text(t.kodePesanan!)),
               if (t.catatan.isNotEmpty) info('Catatan', Flexible(child: Text(t.catatan))),
               const SizedBox(height: 12),
               SimpleTable(
@@ -855,17 +1182,25 @@ class DetailTransaksiDialog extends StatelessWidget {
                   kol('Harga Satuan', angka: true),
                   if (adaDiskonBarang) kol('Disc', angka: true),
                   kol('Subtotal', angka: true),
+                  if (adaGaransi) kol('Garansi'),
                 ],
                 rows: [
                   for (final i in t.items)
-                    DataRow(cells: [
-                      sel(i.kodeBarang),
-                      sel(i.namaBarang),
-                      sel(i.isi > 1 ? '${i.qty} ${i.satuan} (${angka(i.qtyDasar)} ${i.satuanDasar})' : '${i.qty} ${i.satuan}'),
-                      sel(rupiah(i.hargaDasar)),
-                      if (adaDiskonBarang) sel(i.diskon > 0 ? persen(i.diskon) : '-'),
-                      sel(rupiah(i.subtotal)),
-                    ]),
+                    DataRow(
+                      cells: [
+                        sel(i.kodeBarang),
+                        sel(i.namaBarang),
+                        sel(
+                          i.isi > 1
+                              ? '${i.qty} ${i.satuan} (${angka(i.qtyDasar)} ${i.satuanDasar})'
+                              : '${i.qty} ${i.satuan}',
+                        ),
+                        sel(rupiah(i.hargaDasar)),
+                        if (adaDiskonBarang) sel(i.diskon > 0 ? persen(i.diskon) : '-'),
+                        sel(rupiah(i.subtotal)),
+                        if (adaGaransi) _selGaransi(i),
+                      ],
+                    ),
                 ],
               ),
               const Divider(),
@@ -874,16 +1209,28 @@ class DetailTransaksiDialog extends StatelessWidget {
                 if (t.diskonBarang > 0) ringkas('Diskon barang', '−${rupiah(t.diskonBarang)}'),
                 if (t.diskon > 0) ringkas('Diskon faktur', '−${rupiah(t.diskon)}'),
               ],
-              Row(children: [
-                const Spacer(),
-                const Text('Total  ', style: TextStyle(fontWeight: FontWeight.w600)),
-                Text(rupiah(t.total), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              ]),
+              if (t.adaRetur) ...[
+                ringkas('Total faktur', rupiah(t.totalFaktur)),
+                for (final r in t.retur)
+                  ringkas(
+                    'Retur ${r.kode} (${tgl(r.tanggal)}${r.penjualan && !r.keStok ? ', tidak masuk stok' : ''})',
+                    '−${rupiah(r.nilai)}',
+                  ),
+              ],
+              Row(
+                children: [
+                  const Spacer(),
+                  Text(
+                    t.adaRetur ? 'Total setelah retur  ' : 'Total  ',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  Text(rupiah(t.total), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                ],
+              ),
               if (penjualan)
                 Align(
                   alignment: Alignment.centerRight,
-                  child: Text('Laba kotor: ${rupiah(t.labaKotor)}',
-                      style: const TextStyle(color: AppColors.muted)),
+                  child: Text('Laba kotor: ${rupiah(t.labaKotor)}', style: const TextStyle(color: AppColors.muted)),
                 ),
             ],
           ),

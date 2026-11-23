@@ -53,7 +53,7 @@ class DemoAuthService extends AuthService {
       throw const AuthGagal('Email atau password salah.');
     }
     if (!p.aktif) throw const AuthGagal('Akun ini dinonaktifkan. Hubungi admin.');
-    _user = AuthUser(email: e, nama: p.nama, role: p.role);
+    _user = AuthUser(email: e, nama: p.nama, role: p.role, aksesMenu: p.aksesMenu);
     notifyListeners();
   }
 

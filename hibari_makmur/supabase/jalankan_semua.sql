@@ -3,29 +3,50 @@
 -- Cara pakai: salin SELURUH isi file ini -> SQL Editor Supabase -> Run.
 -- Aman dijalankan ulang. Hasil yang tampil di akhir adalah daftar pengguna.
 -- Belum termasuk: schema.sql + seed_barang.sql (sekali di awal) dan sales_contoh.sql (opsional).
+-- Database lama (sebelum revisi tipe data & FOREIGN KEY): jalankan perbaikan_skema.sql DULU.
 
 
 -- ============================================================================
 -- 1. pelanggan.sql: Tabel pelanggan & hak akses
 -- ============================================================================
 
+-- ------------------------------------------------------------ peran_saya
+-- Role pengguna yang login (Owner/Admin/Sales); null kalau akun belum aktif.
+-- plpgsql supaya boleh dibuat sebelum tabel pengguna (pengguna.sql) ada.
+create or replace function public.peran_saya()
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v text;
+begin
+  select role into v from public.pengguna where id = auth.uid() and aktif;
+  return v;
+end $$;
+
+revoke all on function public.peran_saya() from public;
+grant execute on function public.peran_saya() to authenticated;
+
 create table if not exists public.pelanggan (
-  kode        text primary key,           -- mis. PLG001 (dibuat otomatis oleh aplikasi)
-  nama        text not null,
-  telepon     text not null default '',
-  alamat      text not null default '',
-  daerah      text not null default '',     -- kota / kabupaten, mis. Banda Aceh
+  kode        varchar(10) primary key,           -- mis. PLG001 (dibuat otomatis oleh aplikasi)
+  nama        varchar(100) not null,
+  telepon     varchar(20) not null default '',   -- teks: bisa diawali 0 atau +62, tidak dihitung
+  alamat      text not null default '',          -- isian bebas, panjang tidak tentu
+  daerah      varchar(50) not null default '',   -- kota / kabupaten, mis. Banda Aceh
+  lat         double precision,                  -- titik lokasi outlet (garis lintang)
+  lng         double precision,                  -- titik lokasi outlet (garis bujur)
   dibuat_pada timestamptz not null default now(),
   diubah_pada timestamptz not null default now()
 );
 
--- Untuk tabel yang dibuat sebelum kolom daerah ada.
-alter table public.pelanggan add column if not exists daerah text not null default '';
-create index if not exists pelanggan_daerah_idx on public.pelanggan (daerah);
+-- Termin pembayaran bawaan (hari): 0 = Kontan, 30 / 60 = Kredit.
+alter table public.pelanggan add column if not exists termin smallint not null default 0 check (termin >= 0);
 
--- Titik lokasi outlet. Sales hanya bisa check-in dalam radius 100 m dari titik ini.
-alter table public.pelanggan add column if not exists lat double precision;
-alter table public.pelanggan add column if not exists lng double precision;
+create index if not exists pelanggan_daerah_idx on public.pelanggan (daerah);
+-- Sales hanya bisa check-in dalam radius 100 m dari titik lat/lng outlet.
 
 -- Fungsi set_diubah_pada sudah dibuat oleh schema.sql; dibuat ulang di sini
 -- supaya file ini juga bisa dijalankan sendiri.
@@ -86,84 +107,15 @@ values ('PLG001', 'UMUM', '-')
 on conflict (kode) do nothing;
 
 -- ============================================================================
--- 2. transaksi.sql: Transaksi, item, kartu stok, fungsi simpan/hapus transaksi, peran_saya()
+-- 2. supplier.sql: Tabel supplier, peran_saya()
 -- ============================================================================
 
-create table if not exists public.transaksi (
-  kode        text primary key,                       -- PJ00001 / PB00001
-  jenis       text not null check (jenis in ('penjualan', 'pembelian')),
-  tanggal     date not null,
-  pihak       text not null,                          -- nama pelanggan / supplier
-  status      text not null default 'Lunas' check (status in ('Lunas', 'Piutang', 'Hutang')),
-  catatan     text not null default '',
-  daerah      text not null default '',               -- mis. Banda Aceh, Medan
-  dibuat_oleh uuid default auth.uid() references auth.users (id) on delete set null,
-  dibuat_pada timestamptz not null default now(),
-  diubah_pada timestamptz not null default now()
-);
-
--- Untuk tabel yang dibuat sebelum kolom daerah / diskon ada.
-alter table public.transaksi add column if not exists daerah text not null default '';
--- Potongan seluruh faktur dalam rupiah (di luar diskon per barang).
-alter table public.transaksi add column if not exists diskon numeric(14, 2) not null default 0;
-
-create index if not exists transaksi_jenis_tanggal_idx on public.transaksi (jenis, tanggal);
-
-create table if not exists public.transaksi_item (
-  id             bigint generated always as identity primary key,
-  kode_transaksi text not null references public.transaksi (kode) on delete cascade on update cascade,
-  urutan         integer not null default 0,
-  kode_barang    text not null,
-  nama_barang    text not null,
-  satuan         text not null,
-  qty            integer not null check (qty > 0),
-  harga          numeric(14, 2) not null,
-  harga_pokok    numeric(14, 2) not null default 0   -- harga beli saat dijual (untuk laba kotor)
-);
-
--- Diskon per barang dalam persen (0-100).
-alter table public.transaksi_item add column if not exists diskon numeric(5, 2) not null default 0;
--- Satuan transaksi bisa Kotak/Dus: qty & harga dalam satuan itu, isi = jumlah
--- satuan dasar per satuan (mis. 1 Dus = 50 Pcs), satuan_dasar = satuan stok.
-alter table public.transaksi_item add column if not exists isi integer not null default 1;
-alter table public.transaksi_item add column if not exists satuan_dasar text not null default '';
-
-create index if not exists transaksi_item_kode_idx on public.transaksi_item (kode_transaksi);
-
--- Kartu stok: setiap perubahan stok dari transaksi atau penyesuaian manual.
-create table if not exists public.mutasi_stok (
-  id          bigint generated always as identity primary key,
-  tanggal     timestamptz not null default now(),
-  kode_barang text not null,
-  nama_barang text not null,
-  perubahan   integer not null,
-  stok_akhir  integer not null,
-  keterangan  text not null default '',
-  dibuat_oleh uuid default auth.uid() references auth.users (id) on delete set null
-);
-
-create index if not exists mutasi_stok_barang_idx on public.mutasi_stok (kode_barang);
-
-create or replace function public.set_diubah_pada()
-returns trigger language plpgsql as $$
-begin
-  new.diubah_pada = now();
-  return new;
-end $$;
-
-drop trigger if exists transaksi_diubah_pada on public.transaksi;
-create trigger transaksi_diubah_pada before update on public.transaksi
-  for each row execute function public.set_diubah_pada();
-
--- -------------------------------------------------------------- Keamanan
-alter table public.transaksi enable row level security;
-alter table public.transaksi_item enable row level security;
-alter table public.mutasi_stok enable row level security;
-
--- Policy lama yang membolehkan semua akun mengubah apa saja (diganti di akhir file).
-drop policy if exists "transaksi_akses" on public.transaksi;
-drop policy if exists "transaksi_item_akses" on public.transaksi_item;
-drop policy if exists "mutasi_stok_akses" on public.mutasi_stok;
+-- Data supplier (dipakai di Pembelian). Jalankan SETELAH pelanggan.sql dan
+-- SEBELUM transaksi.sql (transaksi.kode_supplier merujuk tabel ini).
+-- Aman dijalankan ulang.
+--
+-- Hak akses: semua akun aktif boleh membaca; hanya Owner & Admin yang boleh
+-- menambah, mengubah, atau menghapus.
 
 -- ------------------------------------------------------------ peran_saya
 -- Role pengguna yang login (Owner/Admin/Sales); null kalau akun belum aktif.
@@ -185,10 +137,264 @@ end $$;
 revoke all on function public.peran_saya() from public;
 grant execute on function public.peran_saya() to authenticated;
 
--- Isi 1 kotak / 1 dus dalam satuan dasar barang (diisi dari price list lewat
--- satuan_barang.sql, bisa diubah di menu Data Barang).
-alter table public.barang add column if not exists isi_kotak integer not null default 0;
-alter table public.barang add column if not exists isi_dus integer not null default 0;
+create table if not exists public.supplier (
+  kode        varchar(10) primary key,           -- mis. SUP001 (dibuat otomatis oleh aplikasi)
+  nama        varchar(100) not null,
+  telepon     varchar(20) not null default '',
+  alamat      text not null default '',
+  daerah      varchar(50) not null default '',   -- kota / kabupaten, mis. Medan
+  dibuat_pada timestamptz not null default now(),
+  diubah_pada timestamptz not null default now()
+);
+
+-- Termin pembayaran bawaan (hari): 0 = Kontan, 30 / 60 = Kredit.
+alter table public.supplier add column if not exists termin smallint not null default 0 check (termin >= 0);
+
+create index if not exists supplier_nama_idx on public.supplier (nama);
+
+-- Supplier utama tiap barang (tempat barang biasa dibeli). Diatur di Data Barang.
+alter table public.barang add column if not exists kode_supplier varchar(10)
+  references public.supplier (kode) on update cascade on delete set null;
+create index if not exists barang_supplier_idx on public.barang (kode_supplier);
+
+create or replace function public.set_diubah_pada()
+returns trigger language plpgsql as $$
+begin
+  new.diubah_pada = now();
+  return new;
+end $$;
+
+drop trigger if exists supplier_diubah_pada on public.supplier;
+create trigger supplier_diubah_pada before update on public.supplier
+  for each row execute function public.set_diubah_pada();
+
+alter table public.supplier enable row level security;
+
+drop policy if exists "supplier_baca" on public.supplier;
+create policy "supplier_baca" on public.supplier
+  for select to authenticated using (public.peran_saya() is not null);
+
+drop policy if exists "supplier_tambah" on public.supplier;
+create policy "supplier_tambah" on public.supplier
+  for insert to authenticated with check (public.peran_saya() in ('Owner', 'Admin'));
+
+drop policy if exists "supplier_ubah" on public.supplier;
+create policy "supplier_ubah" on public.supplier
+  for update to authenticated
+  using (public.peran_saya() in ('Owner', 'Admin'))
+  with check (public.peran_saya() in ('Owner', 'Admin'));
+
+drop policy if exists "supplier_hapus" on public.supplier;
+create policy "supplier_hapus" on public.supplier
+  for delete to authenticated using (public.peran_saya() in ('Owner', 'Admin'));
+
+grant select, insert, update, delete on public.supplier to authenticated;
+
+-- ============================================================================
+-- 3. transaksi.sql: Transaksi, item, kartu stok, fungsi simpan/hapus transaksi
+-- ============================================================================
+
+-- Transaksi PENJUALAN dan PEMBELIAN (tabel terpisah), rincian barangnya, dan kartu stok.
+-- Jalankan SETELAH schema.sql (barang), pelanggan.sql, dan supplier.sql.
+--
+--   penjualan        : faktur penjualan (PJ00001) ke pelanggan
+--   penjualan_item   : barang yang dijual
+--   pembelian        : faktur pembelian (PB00001) dari supplier
+--   pembelian_item   : barang yang dibeli
+--   mutasi_stok      : kartu stok
+--
+-- Normalisasi: nama barang, nama pelanggan/supplier, dan satuan dasar TIDAK
+-- disalin ke sini; cukup kodenya (FOREIGN KEY), namanya diambil lewat JOIN.
+-- Yang tetap disimpan per baris adalah nilai yang berlaku SAAT transaksi dan
+-- tidak boleh ikut berubah kalau data barang diubah kemudian:
+--   satuan, isi     satuan yang dipilih saat itu (mis. Dus isi 50)
+--   harga, diskon   harga yang disepakati di faktur
+--   harga_pokok     HPP rata-rata saat dijual (dasar laba kotor)        [penjualan]
+--   garansi_sampai  tanggal akhir garansi barang yang dijual            [penjualan]
+
+-- ---------------------------------------------------------------- penjualan
+-- Penjualan eceran dicatat langsung (kode_pesanan kosong). Penjualan grosir melalui
+-- salesman adalah PENGIRIMAN dari pesanan_penjualan (kode_pesanan terisi; FOREIGN KEY
+-- dipasang di sales.sql karena tabel pesanan_penjualan dibuat di sana).
+create table if not exists public.penjualan (
+  kode           varchar(10) primary key,                -- PJ00001
+  tanggal        date not null,
+  kode_pesanan   varchar(10) unique,                     -- pesanan penjualan asal (grosir); null = eceran
+  kode_pelanggan varchar(10) not null references public.pelanggan (kode) on update cascade on delete restrict,
+  status         varchar(10) not null default 'Lunas' check (status in ('Lunas', 'Piutang')),
+  jatuh_tempo    date,                                   -- batas pelunasan piutang
+  catatan        text not null default '',
+  daerah         varchar(50) not null default '',        -- daerah tujuan faktur (pelanggan UMUM bisa dari mana saja)
+  diskon         numeric(14, 2) not null default 0 check (diskon >= 0),  -- potongan seluruh faktur (rupiah)
+  dibuat_oleh    uuid default auth.uid() references auth.users (id) on delete set null,
+  dibuat_pada    timestamptz not null default now(),
+  diubah_pada    timestamptz not null default now(),
+  constraint penjualan_jatuh_tempo_cek check (status = 'Lunas' or jatuh_tempo is not null),
+  constraint penjualan_jatuh_tempo_tanggal_cek check (jatuh_tempo is null or jatuh_tempo >= tanggal)
+);
+
+-- Waktu faktur pertama kali dicetak; faktur yang sudah dicetak hanya boleh
+-- dihapus oleh Owner (lihat hapus_transaksi).
+alter table public.penjualan add column if not exists dicetak_pada timestamptz;
+
+create index if not exists penjualan_tanggal_idx on public.penjualan (tanggal);
+create index if not exists penjualan_pelanggan_idx on public.penjualan (kode_pelanggan);
+
+create table if not exists public.penjualan_item (
+  id             bigint generated always as identity primary key,
+  kode_penjualan varchar(10) not null references public.penjualan (kode) on delete cascade on update cascade,
+  urutan         smallint not null default 0,            -- posisi baris di faktur (0 = pertama)
+  kode_barang    varchar(20) not null references public.barang (kode) on update cascade on delete restrict,
+  satuan         varchar(20) not null,                   -- satuan yang dipilih saat transaksi (Pcs/Kotak/Dus)
+  isi            smallint not null default 1 check (isi > 0),  -- isi 1 satuan itu dalam satuan dasar barang
+  qty            integer not null check (qty > 0),
+  harga          numeric(14, 2) not null,                -- harga jual per satuan transaksi
+  diskon         numeric(5, 2) not null default 0 check (diskon between 0 and 100),  -- persen per barang
+  harga_pokok    numeric(14, 2) not null default 0,      -- HPP rata-rata x isi saat dijual (laba kotor)
+  garansi_sampai date                                    -- akhir garansi; null = tanpa garansi
+);
+
+create index if not exists penjualan_item_kode_idx on public.penjualan_item (kode_penjualan);
+create index if not exists penjualan_item_barang_idx on public.penjualan_item (kode_barang);
+
+-- ------------------------------------------------------- pesanan_pembelian
+-- Alur pembelian: (1) pesanan pembelian ke supplier, stok belum berubah;
+-- (2) penerimaan barang = tabel pembelian dengan kode_pesanan_pembelian, stok bertambah.
+create table if not exists public.pesanan_pembelian (
+  kode           varchar(10) primary key,                -- PP00001
+  tanggal        date not null,
+  kode_supplier  varchar(10) not null references public.supplier (kode) on update cascade on delete restrict,
+  status         varchar(10) not null default 'Dipesan' check (status in ('Dipesan', 'Diterima', 'Dibatalkan')),
+  catatan        text not null default '',
+  dibuat_oleh    uuid default auth.uid() references auth.users (id) on delete set null,
+  dibuat_pada    timestamptz not null default now(),
+  diubah_pada    timestamptz not null default now()
+);
+
+create index if not exists pesanan_pembelian_status_idx on public.pesanan_pembelian (status, tanggal desc);
+
+create table if not exists public.pesanan_pembelian_item (
+  id                     bigint generated always as identity primary key,
+  kode_pesanan_pembelian varchar(10) not null references public.pesanan_pembelian (kode)
+                           on delete cascade on update cascade,
+  urutan                 smallint not null default 0,
+  kode_barang            varchar(20) not null references public.barang (kode) on update cascade on delete restrict,
+  satuan                 varchar(20) not null,           -- satuan yang dipesan (Pcs/Kotak/Dus)
+  isi                    smallint not null default 1 check (isi > 0),
+  qty                    integer not null check (qty > 0),
+  harga                  numeric(14, 2) not null default 0  -- perkiraan harga beli per satuan pesanan
+);
+
+create index if not exists pesanan_pembelian_item_kode_idx on public.pesanan_pembelian_item (kode_pesanan_pembelian);
+
+-- Diskon di pesanan pembelian: persen per barang (boleh bertingkat, disimpan
+-- sebagai persen efektif) dan potongan seluruh pesanan dalam rupiah.
+alter table public.pesanan_pembelian
+  add column if not exists diskon numeric(14, 2) not null default 0 check (diskon >= 0);
+alter table public.pesanan_pembelian_item
+  add column if not exists diskon numeric(5, 2) not null default 0 check (diskon between 0 and 100);
+
+-- ---------------------------------------------------------------- pembelian
+-- Pembelian = PENERIMAAN barang dari supplier, biasanya atas pesanan pembelian.
+create table if not exists public.pembelian (
+  kode                   varchar(10) primary key,        -- PB00001
+  tanggal                date not null,
+  kode_pesanan_pembelian varchar(10) references public.pesanan_pembelian (kode)
+                           on update cascade on delete restrict,  -- pesanan yang diterima; null = tanpa pesanan
+  kode_supplier          varchar(10) not null references public.supplier (kode) on update cascade on delete restrict,
+  status                 varchar(10) not null default 'Lunas' check (status in ('Lunas', 'Hutang')),
+  jatuh_tempo            date,                           -- batas pelunasan hutang
+  catatan                text not null default '',
+  daerah                 varchar(50) not null default '',  -- daerah asal barang
+  diskon                 numeric(14, 2) not null default 0 check (diskon >= 0),  -- potongan seluruh faktur (rupiah)
+  dibuat_oleh            uuid default auth.uid() references auth.users (id) on delete set null,
+  dibuat_pada            timestamptz not null default now(),
+  diubah_pada            timestamptz not null default now(),
+  constraint pembelian_jatuh_tempo_cek check (status = 'Lunas' or jatuh_tempo is not null),
+  constraint pembelian_jatuh_tempo_tanggal_cek check (jatuh_tempo is null or jatuh_tempo >= tanggal)
+);
+
+create index if not exists pembelian_pesanan_idx on public.pembelian (kode_pesanan_pembelian);
+
+alter table public.pembelian add column if not exists dicetak_pada timestamptz;
+
+create index if not exists pembelian_tanggal_idx on public.pembelian (tanggal);
+create index if not exists pembelian_supplier_idx on public.pembelian (kode_supplier);
+
+create table if not exists public.pembelian_item (
+  id             bigint generated always as identity primary key,
+  kode_pembelian varchar(10) not null references public.pembelian (kode) on delete cascade on update cascade,
+  urutan         smallint not null default 0,            -- posisi baris di faktur (0 = pertama)
+  kode_barang    varchar(20) not null references public.barang (kode) on update cascade on delete restrict,
+  satuan         varchar(20) not null,                   -- satuan yang dipilih saat transaksi (Pcs/Kotak/Dus)
+  isi            smallint not null default 1 check (isi > 0),  -- isi 1 satuan itu dalam satuan dasar barang
+  qty            integer not null check (qty > 0),
+  harga          numeric(14, 2) not null,                -- harga beli per satuan transaksi
+  diskon         numeric(5, 2) not null default 0 check (diskon between 0 and 100)  -- persen per barang
+);
+
+create index if not exists pembelian_item_kode_idx on public.pembelian_item (kode_pembelian);
+create index if not exists pembelian_item_barang_idx on public.pembelian_item (kode_barang);
+
+-- --------------------------------------------------------------- mutasi_stok
+-- Kartu stok: setiap perubahan stok dari transaksi atau penyesuaian manual.
+create table if not exists public.mutasi_stok (
+  id          bigint generated always as identity primary key,
+  tanggal     timestamptz not null default now(),
+  kode_barang varchar(20) not null references public.barang (kode) on update cascade on delete cascade,
+  perubahan   integer not null,                          -- positif = masuk, negatif = keluar
+  stok_akhir  integer not null,
+  keterangan  varchar(255) not null default '',
+  dibuat_oleh uuid default auth.uid() references auth.users (id) on delete set null
+);
+
+create index if not exists mutasi_stok_barang_idx on public.mutasi_stok (kode_barang);
+
+create or replace function public.set_diubah_pada()
+returns trigger language plpgsql as $$
+begin
+  new.diubah_pada = now();
+  return new;
+end $$;
+
+drop trigger if exists penjualan_diubah_pada on public.penjualan;
+create trigger penjualan_diubah_pada before update on public.penjualan
+  for each row execute function public.set_diubah_pada();
+drop trigger if exists pesanan_pembelian_diubah_pada on public.pesanan_pembelian;
+create trigger pesanan_pembelian_diubah_pada before update on public.pesanan_pembelian
+  for each row execute function public.set_diubah_pada();
+drop trigger if exists pembelian_diubah_pada on public.pembelian;
+create trigger pembelian_diubah_pada before update on public.pembelian
+  for each row execute function public.set_diubah_pada();
+
+-- -------------------------------------------------------------- Keamanan
+alter table public.penjualan enable row level security;
+alter table public.penjualan_item enable row level security;
+alter table public.pesanan_pembelian enable row level security;
+alter table public.pesanan_pembelian_item enable row level security;
+alter table public.pembelian enable row level security;
+alter table public.pembelian_item enable row level security;
+alter table public.mutasi_stok enable row level security;
+
+-- ------------------------------------------------------------ peran_saya
+-- Role pengguna yang login (Owner/Admin/Sales); null kalau akun belum aktif.
+-- plpgsql supaya boleh dibuat sebelum tabel pengguna (pengguna.sql) ada.
+create or replace function public.peran_saya()
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v text;
+begin
+  select role into v from public.pengguna where id = auth.uid() and aktif;
+  return v;
+end $$;
+
+revoke all on function public.peran_saya() from public;
+grant execute on function public.peran_saya() to authenticated;
 
 -- ------------------------------------------------------------ isi_satuan
 -- Isi satu satuan transaksi dalam satuan dasar barang (Kotak/Dus memakai
@@ -206,48 +412,75 @@ as $$
 $$;
 
 -- ------------------------------------------------------- simpan_transaksi
--- p_items: [{"kode_barang": "...", "nama_barang": "...", "satuan": "Dus", "qty": 1, "harga": 1000,
+-- Menyimpan PENJUALAN (p_jenis = 'penjualan') ke tabel penjualan/penjualan_item,
+-- atau PEMBELIAN (p_jenis = 'pembelian') ke tabel pembelian/pembelian_item.
+-- p_items: [{"kode_barang": "...", "satuan": "Dus", "qty": 1, "harga": 1000,
 --            "diskon": 5}, ...]   (diskon = persen per barang; qty & harga per satuan)
 -- Isi satuan dihitung ulang di sini dari data barang (tidak percaya kiriman aplikasi).
+-- p_kode_pihak: kode pelanggan (penjualan) / supplier (pembelian). Kalau kosong,
+--   dicari dari nama di p_pihak.
 -- p_diskon: potongan seluruh faktur dalam rupiah.
+--
+-- Harga pokok (HPP) memakai metode rata-rata tertimbang (moving average):
+--   * Pembelian:  hpp_rata baru = (stok lama x hpp_rata lama + qty masuk x harga beli)
+--                                 / (stok lama + qty masuk)
+--   * Penjualan:  harga_pokok baris = hpp_rata saat itu x isi satuan,
+--                 laba kotor = penjualan bersih - harga_pokok x qty.
+-- Garansi: garansi_sampai = tanggal penjualan + garansi_bulan barang.
+--
 -- Mengembalikan nomor faktur yang dibuat.
 -- security definer: Sales boleh menjual (stok berkurang) walaupun tidak boleh
 -- mengubah tabel barang secara langsung (lihat pengguna.sql).
 -- Versi lama dihapus supaya tidak ada dua fungsi bernama sama.
 drop function if exists public.simpan_transaksi(text, date, text, text, text, jsonb);
 drop function if exists public.simpan_transaksi(text, date, text, text, text, jsonb, text);
+drop function if exists public.simpan_transaksi(text, date, text, text, text, jsonb, text, numeric);
+drop function if exists public.simpan_transaksi(text, date, text, text, text, jsonb, text, numeric, text);
+-- p_jatuh_tempo: batas pelunasan kalau status Piutang/Hutang (kosong = tanggal + 30 hari).
+-- p_kode_pesanan: untuk penjualan = nomor pesanan penjualan (grosir melalui salesman)
+--   yang dikirim; untuk pembelian = nomor pesanan pembelian yang barangnya diterima.
+--   Pesanan pembelian otomatis berstatus 'Diterima', pesanan penjualan 'Diproses'.
 create or replace function public.simpan_transaksi(
-  p_jenis   text,
-  p_tanggal date,
-  p_pihak   text,
-  p_status  text,
-  p_catatan text,
-  p_items   jsonb,
-  p_daerah  text default '',
-  p_diskon  numeric default 0
+  p_jenis        text,
+  p_tanggal      date,
+  p_pihak        text,
+  p_status       text,
+  p_catatan      text,
+  p_items        jsonb,
+  p_daerah       text default '',
+  p_diskon       numeric default 0,
+  p_kode_pihak   text default null,
+  p_jatuh_tempo  date default null,
+  p_kode_pesanan text default null
 ) returns text
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
-  v_prefix text := case p_jenis when 'penjualan' then 'PJ' when 'pembelian' then 'PB' end;
-  v_kode   text;
-  v_n      integer;
-  v_it     jsonb;
-  v_qty    integer;
-  v_isi    integer;
-  v_dasar  integer;
-  v_satuan text;
-  v_butuh  integer;
-  v_harga  numeric;
-  v_diskon numeric;
-  v_bersih numeric;
-  v_pokok  numeric;
-  v_peran  text := public.peran_saya();
-  v_stok   integer;
-  r        record;
-  b        public.barang;
+  v_jual    boolean := p_jenis = 'penjualan';
+  v_prefix  text := case p_jenis when 'penjualan' then 'PJ' when 'pembelian' then 'PB' end;
+  v_kode    text;
+  v_pihak   text := nullif(trim(coalesce(p_kode_pihak, '')), '');
+  v_n       integer;
+  v_it      jsonb;
+  v_qty     integer;
+  v_isi     integer;
+  v_dasar   integer;
+  v_satuan  text;
+  v_butuh   integer;
+  v_harga   numeric;
+  v_diskon  numeric;
+  v_bersih  numeric;
+  v_beli    numeric;
+  v_pokok   numeric;
+  v_garansi date;
+  v_pesanan text := nullif(trim(coalesce(p_kode_pesanan, '')), '');
+  v_tempo   date;
+  v_peran   text := public.peran_saya();
+  v_stok    integer;
+  r         record;
+  b         public.barang;
 begin
   if v_prefix is null then
     raise exception 'Jenis transaksi tidak dikenal: %', p_jenis;
@@ -258,11 +491,66 @@ begin
   if v_peran is null then
     raise exception 'Akun Anda belum aktif.';
   end if;
-  if v_peran = 'Sales' and p_jenis <> 'penjualan' then
+  if v_peran = 'Sales' and not v_jual then
     raise exception 'Sales tidak boleh mencatat pembelian.';
   end if;
   if coalesce(p_diskon, 0) < 0 then
     raise exception 'Diskon tidak boleh negatif.';
+  end if;
+  -- Jatuh tempo hanya untuk yang belum lunas.
+  if p_status = 'Lunas' then
+    v_tempo := null;
+  else
+    v_tempo := coalesce(p_jatuh_tempo, p_tanggal + 30);
+    if v_tempo < p_tanggal then
+      raise exception 'Jatuh tempo tidak boleh sebelum tanggal transaksi.';
+    end if;
+  end if;
+
+  -- Pelanggan / supplier harus terdaftar (FOREIGN KEY).
+  if v_jual then
+    if v_pihak is null then
+      select kode into v_pihak from public.pelanggan
+      where lower(nama) = lower(trim(coalesce(p_pihak, ''))) order by kode limit 1;
+    elsif not exists (select 1 from public.pelanggan where kode = v_pihak) then
+      v_pihak := null;
+    end if;
+    if v_pihak is null then
+      raise exception 'Pelanggan % belum terdaftar. Tambahkan dulu di Data Pelanggan.', coalesce(p_pihak, '');
+    end if;
+  else
+    if v_pihak is null then
+      select kode into v_pihak from public.supplier
+      where lower(nama) = lower(trim(coalesce(p_pihak, ''))) order by kode limit 1;
+    elsif not exists (select 1 from public.supplier where kode = v_pihak) then
+      v_pihak := null;
+    end if;
+    if v_pihak is null then
+      raise exception 'Supplier % belum terdaftar. Tambahkan dulu di Data Supplier.', coalesce(p_pihak, '');
+    end if;
+  end if;
+
+  -- Pesanan asal: harus ada, masih terbuka, dan pihaknya sama dengan faktur ini.
+  if v_pesanan is not null then
+    if v_jual then
+      perform 1 from public.pesanan_penjualan
+      where kode = v_pesanan and status in ('Baru', 'Diproses') and kode_pelanggan = v_pihak for update;
+      if not found then
+        raise exception 'Pesanan % tidak ditemukan, sudah dibatalkan, atau pelanggannya berbeda.', v_pesanan;
+      end if;
+      if exists (select 1 from public.penjualan where kode_pesanan = v_pesanan) then
+        raise exception 'Pesanan % sudah dikirim.', v_pesanan;
+      end if;
+      update public.pesanan_penjualan set status = 'Diproses' where kode = v_pesanan;
+    else
+      perform 1 from public.pesanan_pembelian
+      where kode = v_pesanan and status = 'Dipesan' and kode_supplier = v_pihak for update;
+      if not found then
+        raise exception 'Pesanan pembelian % tidak ditemukan, sudah diterima/dibatalkan, atau suppliernya berbeda.',
+          v_pesanan;
+      end if;
+      update public.pesanan_pembelian set status = 'Diterima' where kode = v_pesanan;
+    end if;
   end if;
 
   -- Cek semua barang ada dan (untuk penjualan) stok cukup, sekaligus mengunci
@@ -280,26 +568,38 @@ begin
       into v_butuh
     from jsonb_array_elements(p_items) x
     where x->>'kode_barang' = r.kode;
-    if p_jenis = 'penjualan' and b.stok < v_butuh then
+    if v_jual and b.stok < v_butuh then
       raise exception 'Stok % tidak cukup (tersedia % %)', b.nama, b.stok, b.satuan;
     end if;
   end loop;
 
   -- Nomor faktur berikutnya; dikunci agar dua kasir tidak dapat nomor sama.
   perform pg_advisory_xact_lock(hashtext('nomor_' || p_jenis));
-  select coalesce(max(substring(kode from 3)::int), 0) + 1 into v_n
-  from public.transaksi
-  where jenis = p_jenis and kode ~ ('^' || v_prefix || '[0-9]+$');
+  if v_jual then
+    select coalesce(max(substring(kode from 3)::int), 0) + 1 into v_n
+    from public.penjualan where kode ~ '^PJ[0-9]+$';
+  else
+    select coalesce(max(substring(kode from 3)::int), 0) + 1 into v_n
+    from public.pembelian where kode ~ '^PB[0-9]+$';
+  end if;
   v_kode := v_prefix || lpad(v_n::text, 5, '0');
 
-  insert into public.transaksi (kode, jenis, tanggal, pihak, status, catatan, daerah, diskon)
-  values (v_kode, p_jenis, p_tanggal, p_pihak, p_status, coalesce(p_catatan, ''), coalesce(p_daerah, ''),
-          coalesce(p_diskon, 0));
+  if v_jual then
+    insert into public.penjualan
+      (kode, tanggal, kode_pesanan, kode_pelanggan, status, jatuh_tempo, catatan, daerah, diskon)
+    values (v_kode, p_tanggal, v_pesanan, v_pihak, p_status, v_tempo, coalesce(p_catatan, ''),
+            left(coalesce(p_daerah, ''), 50), coalesce(p_diskon, 0));
+  else
+    insert into public.pembelian
+      (kode, tanggal, kode_pesanan_pembelian, kode_supplier, status, jatuh_tempo, catatan, daerah, diskon)
+    values (v_kode, p_tanggal, v_pesanan, v_pihak, p_status, v_tempo, coalesce(p_catatan, ''),
+            left(coalesce(p_daerah, ''), 50), coalesce(p_diskon, 0));
+  end if;
 
   for i in 0 .. jsonb_array_length(p_items) - 1 loop
-    v_it    := p_items -> i;
-    v_qty   := (v_it->>'qty')::int;
-    v_harga := (v_it->>'harga')::numeric;
+    v_it     := p_items -> i;
+    v_qty    := (v_it->>'qty')::int;
+    v_harga  := (v_it->>'harga')::numeric;
     v_diskon := coalesce((v_it->>'diskon')::numeric, 0);
     if v_diskon < 0 or v_diskon > 100 then
       raise exception 'Diskon barang harus 0 sampai 100 persen.';
@@ -309,34 +609,47 @@ begin
     v_satuan := case when v_isi = 1 then b.satuan else v_it->>'satuan' end;
     v_dasar  := v_qty * v_isi;
     -- Sales tidak boleh mengubah harga: selalu pakai harga jual dari data barang
-    -- (per Kotak/Dus = harga jual × isi).
+    -- (per Kotak/Dus = harga jual x isi).
     if v_peran = 'Sales' then
       v_harga := b.harga_jual * v_isi;
     end if;
     v_bersih := v_harga * (1 - v_diskon / 100);
-    v_pokok := case when p_jenis = 'penjualan' then b.harga_beli * v_isi else v_bersih end;
 
-    insert into public.transaksi_item
-      (kode_transaksi, urutan, kode_barang, nama_barang, satuan, qty, harga, diskon, harga_pokok,
-       isi, satuan_dasar)
-    values
-      (v_kode, i, b.kode, coalesce(v_it->>'nama_barang', b.nama), v_satuan,
-       v_qty, v_harga, v_diskon, v_pokok, v_isi, b.satuan);
-
-    if p_jenis = 'penjualan' then
+    if v_jual then
+      -- HPP rata-rata saat ini (barang lama yang belum punya HPP memakai harga beli).
+      v_pokok   := (case when b.hpp_rata > 0 then b.hpp_rata else b.harga_beli end) * v_isi;
+      v_garansi := case when b.garansi_bulan > 0
+                        then (p_tanggal + make_interval(months => b.garansi_bulan))::date end;
+      insert into public.penjualan_item
+        (kode_penjualan, urutan, kode_barang, satuan, isi, qty, harga, diskon, harga_pokok, garansi_sampai)
+      values
+        (v_kode, i, b.kode, v_satuan, v_isi, v_qty, v_harga, v_diskon, v_pokok, v_garansi);
       update public.barang set stok = greatest(0, stok - v_dasar)
       where kode = b.kode returning stok into v_stok;
     else
-      -- Pembelian menambah stok dan memperbarui harga beli terakhir per satuan
-      -- dasar (harga setelah diskon ÷ isi, mis. harga per Dus ÷ 50).
-      update public.barang set stok = stok + v_dasar, harga_beli = v_bersih / v_isi
+      insert into public.pembelian_item
+        (kode_pembelian, urutan, kode_barang, satuan, isi, qty, harga, diskon)
+      values
+        (v_kode, i, b.kode, v_satuan, v_isi, v_qty, v_harga, v_diskon);
+      -- Pembelian menambah stok, mencatat harga beli terakhir per satuan dasar
+      -- (harga setelah diskon / isi, mis. harga per Dus / 50), dan menghitung
+      -- ulang HPP rata-rata tertimbang (barang lama tanpa HPP memakai harga beli terakhirnya).
+      v_beli := v_bersih / v_isi;
+      update public.barang
+      set hpp_rata = case
+            when stok > 0 and (hpp_rata > 0 or harga_beli > 0)
+              then round((stok * (case when hpp_rata > 0 then hpp_rata else harga_beli end)
+                          + v_dasar * v_beli) / (stok + v_dasar), 2)
+            else round(v_beli, 2)
+          end,
+          stok = stok + v_dasar,
+          harga_beli = round(v_beli, 2)
       where kode = b.kode returning stok into v_stok;
     end if;
 
-    insert into public.mutasi_stok (tanggal, kode_barang, nama_barang, perubahan, stok_akhir, keterangan)
-    values (p_tanggal, b.kode, b.nama,
-            case when p_jenis = 'penjualan' then -v_dasar else v_dasar end, v_stok,
-            case when p_jenis = 'penjualan' then 'Penjualan ' else 'Pembelian ' end || v_kode
+    insert into public.mutasi_stok (tanggal, kode_barang, perubahan, stok_akhir, keterangan)
+    values (p_tanggal, b.kode, case when v_jual then -v_dasar else v_dasar end, v_stok,
+            case when v_jual then 'Penjualan ' else 'Pembelian ' end || v_kode
             || case when v_isi > 1 then ' (' || v_qty || ' ' || v_satuan || ')' else '' end);
   end loop;
 
@@ -344,7 +657,9 @@ begin
 end $$;
 
 -- -------------------------------------------------------- hapus_transaksi
--- Menghapus transaksi dan mengembalikan stok seperti semula.
+-- Menghapus penjualan / pembelian dan mengembalikan stok seperti semula.
+-- Faktur yang sudah punya retur tidak bisa dihapus (FOREIGN KEY retur ON DELETE RESTRICT).
+-- Catatan: HPP rata-rata tidak dihitung mundur saat pembelian dibatalkan.
 create or replace function public.hapus_transaksi(p_kode text)
 returns void
 language plpgsql
@@ -352,30 +667,152 @@ security definer
 set search_path = public
 as $$
 declare
-  t      public.transaksi;
-  it     public.transaksi_item;
-  v_ubah integer;
-  v_stok integer;
+  v_jual    boolean;
+  v_pesanan text;
+  it        record;
+  v_ubah    integer;
+  v_stok    integer;
 begin
   if public.peran_saya() is null then
     raise exception 'Akun Anda belum aktif.';
   end if;
-  select * into t from public.transaksi where kode = p_kode for update;
-  if not found then
+  if exists (select 1 from public.penjualan where kode = p_kode) then
+    v_jual := true;
+    perform 1 from public.penjualan where kode = p_kode for update;
+    if public.peran_saya() <> 'Owner'
+       and exists (select 1 from public.penjualan where kode = p_kode and dicetak_pada is not null) then
+      raise exception 'Faktur % sudah dicetak. Penghapusan harus disetujui Owner.', p_kode;
+    end if;
+    if exists (select 1 from public.retur_penjualan where kode_penjualan = p_kode) then
+      raise exception 'Faktur % sudah punya retur. Hapus returnya dulu.', p_kode;
+    end if;
+  elsif exists (select 1 from public.pembelian where kode = p_kode) then
+    v_jual := false;
+    perform 1 from public.pembelian where kode = p_kode for update;
+    if public.peran_saya() <> 'Owner'
+       and exists (select 1 from public.pembelian where kode = p_kode and dicetak_pada is not null) then
+      raise exception 'Faktur % sudah dicetak. Penghapusan harus disetujui Owner.', p_kode;
+    end if;
+    if exists (select 1 from public.retur_pembelian where kode_pembelian = p_kode) then
+      raise exception 'Faktur % sudah punya retur. Hapus returnya dulu.', p_kode;
+    end if;
+  else
     raise exception 'Transaksi % tidak ditemukan', p_kode;
   end if;
 
-  for it in select * from public.transaksi_item where kode_transaksi = p_kode order by urutan loop
-    v_ubah := case when t.jenis = 'penjualan' then it.qty * it.isi else -it.qty * it.isi end;
+  for it in
+    select kode_barang, qty, isi from public.penjualan_item where v_jual and kode_penjualan = p_kode
+    union all
+    select kode_barang, qty, isi from public.pembelian_item where not v_jual and kode_pembelian = p_kode
+  loop
+    v_ubah := case when v_jual then it.qty * it.isi else -it.qty * it.isi end;
     update public.barang set stok = greatest(0, stok + v_ubah)
     where kode = it.kode_barang returning stok into v_stok;
     if found then
-      insert into public.mutasi_stok (kode_barang, nama_barang, perubahan, stok_akhir, keterangan)
-      values (it.kode_barang, it.nama_barang, v_ubah, v_stok, 'Batal ' || p_kode);
+      insert into public.mutasi_stok (kode_barang, perubahan, stok_akhir, keterangan)
+      values (it.kode_barang, v_ubah, v_stok, 'Batal ' || p_kode);
     end if;
   end loop;
 
-  delete from public.transaksi where kode = p_kode;
+  -- Pesanan asalnya dibuka lagi supaya bisa diproses / diterima ulang.
+  if v_jual then
+    select kode_pesanan into v_pesanan from public.penjualan where kode = p_kode;
+    delete from public.penjualan where kode = p_kode;
+    update public.pesanan_penjualan set status = 'Baru', diproses_oleh = null where kode = v_pesanan;
+  else
+    select kode_pesanan_pembelian into v_pesanan from public.pembelian where kode = p_kode;
+    delete from public.pembelian where kode = p_kode;
+    update public.pesanan_pembelian set status = 'Dipesan' where kode = v_pesanan;
+  end if;
+end $$;
+
+-- ------------------------------------------------- simpan_pesanan_pembelian
+-- Pesanan barang ke supplier (stok belum berubah). Hanya Owner & Admin.
+-- p_items: [{"kode_barang": "...", "satuan": "Dus", "qty": 2, "harga": 900000}, ...]
+--          (harga = perkiraan harga beli per satuan pesanan, boleh 0).
+-- Mengembalikan nomor pesanan (PP00001).
+drop function if exists public.simpan_pesanan_pembelian(date, text, text, jsonb, text);
+create or replace function public.simpan_pesanan_pembelian(
+  p_tanggal       date,
+  p_supplier      text,
+  p_catatan       text,
+  p_items         jsonb,
+  p_kode_supplier text default null,
+  p_diskon        numeric default 0
+) returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_sup  text := nullif(trim(coalesce(p_kode_supplier, '')), '');
+  v_n    integer;
+  v_kode text;
+  v_it   jsonb;
+  v_qty  integer;
+  v_isi  integer;
+  b      public.barang;
+begin
+  if coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
+    raise exception 'Hanya Owner atau Admin yang boleh membuat pesanan pembelian.';
+  end if;
+  if v_sup is null then
+    select kode into v_sup from public.supplier
+    where lower(nama) = lower(trim(coalesce(p_supplier, ''))) order by kode limit 1;
+  elsif not exists (select 1 from public.supplier where kode = v_sup) then
+    v_sup := null;
+  end if;
+  if v_sup is null then
+    raise exception 'Supplier % belum terdaftar. Tambahkan dulu di Data Supplier.', coalesce(p_supplier, '');
+  end if;
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'Tambahkan minimal satu barang.';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('nomor_pesanan_pembelian'));
+  select coalesce(max(substring(kode from 3)::int), 0) + 1 into v_n
+  from public.pesanan_pembelian where kode ~ '^PP[0-9]+$';
+  v_kode := 'PP' || lpad(v_n::text, 5, '0');
+
+  insert into public.pesanan_pembelian (kode, tanggal, kode_supplier, status, catatan, diskon)
+  values (v_kode, p_tanggal, v_sup, 'Dipesan', coalesce(trim(p_catatan), ''), greatest(coalesce(p_diskon, 0), 0));
+
+  for i in 0 .. jsonb_array_length(p_items) - 1 loop
+    v_it  := p_items -> i;
+    v_qty := (v_it->>'qty')::int;
+    if v_qty is null or v_qty <= 0 then
+      raise exception 'Jumlah barang harus lebih dari 0.';
+    end if;
+    select * into b from public.barang where kode = v_it->>'kode_barang';
+    if not found then
+      raise exception 'Barang % tidak ditemukan', v_it->>'kode_barang';
+    end if;
+    v_isi := public.isi_satuan(v_it->>'satuan', b.satuan, b.isi_kotak, b.isi_dus);
+    insert into public.pesanan_pembelian_item
+      (kode_pesanan_pembelian, urutan, kode_barang, satuan, isi, qty, harga, diskon)
+    values (v_kode, i, b.kode, case when v_isi = 1 then b.satuan else v_it->>'satuan' end, v_isi, v_qty,
+            greatest(coalesce((v_it->>'harga')::numeric, 0), 0),
+            least(greatest(coalesce((v_it->>'diskon')::numeric, 0), 0), 100));
+  end loop;
+
+  return v_kode;
+end $$;
+
+-- ---------------------------------------------- batalkan_pesanan_pembelian
+create or replace function public.batalkan_pesanan_pembelian(p_kode text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
+    raise exception 'Hanya Owner atau Admin yang boleh membatalkan pesanan pembelian.';
+  end if;
+  update public.pesanan_pembelian set status = 'Dibatalkan' where kode = p_kode and status = 'Dipesan';
+  if not found then
+    raise exception 'Pesanan % tidak ditemukan atau sudah diterima / dibatalkan.', p_kode;
+  end if;
 end $$;
 
 -- --------------------------------------------------------- sesuaikan_stok
@@ -399,8 +836,8 @@ begin
     raise exception 'Barang % tidak ditemukan', p_kode;
   end if;
   update public.barang set stok = v_baru where kode = p_kode;
-  insert into public.mutasi_stok (kode_barang, nama_barang, perubahan, stok_akhir, keterangan)
-  values (b.kode, b.nama, v_baru - b.stok, v_baru, coalesce(p_keterangan, ''));
+  insert into public.mutasi_stok (kode_barang, perubahan, stok_akhir, keterangan)
+  values (b.kode, v_baru - b.stok, v_baru, left(coalesce(p_keterangan, ''), 255));
 end $$;
 
 -- ------------------------------------------------------- Hak akses tabel
@@ -408,42 +845,71 @@ end $$;
 -- (simpan_transaksi, hapus_transaksi, sesuaikan_stok) supaya stok, nomor
 -- faktur, dan harga selalu konsisten. Lewat API langsung, akun aktif hanya
 -- boleh membaca dan mengubah status pembayaran (Lunas / Piutang / Hutang).
-drop policy if exists "transaksi_baca" on public.transaksi;
-create policy "transaksi_baca" on public.transaksi
+drop policy if exists "penjualan_baca" on public.penjualan;
+create policy "penjualan_baca" on public.penjualan
   for select to authenticated using (public.peran_saya() is not null);
-
-drop policy if exists "transaksi_ubah_status" on public.transaksi;
-create policy "transaksi_ubah_status" on public.transaksi
+drop policy if exists "penjualan_ubah_status" on public.penjualan;
+create policy "penjualan_ubah_status" on public.penjualan
   for update to authenticated
   using (public.peran_saya() is not null)
   with check (public.peran_saya() is not null);
-
-drop policy if exists "transaksi_item_baca" on public.transaksi_item;
-create policy "transaksi_item_baca" on public.transaksi_item
+drop policy if exists "penjualan_item_baca" on public.penjualan_item;
+create policy "penjualan_item_baca" on public.penjualan_item
   for select to authenticated using (public.peran_saya() is not null);
+
+drop policy if exists "pembelian_baca" on public.pembelian;
+create policy "pembelian_baca" on public.pembelian
+  for select to authenticated using (public.peran_saya() is not null);
+drop policy if exists "pembelian_ubah_status" on public.pembelian;
+create policy "pembelian_ubah_status" on public.pembelian
+  for update to authenticated
+  using (public.peran_saya() is not null)
+  with check (public.peran_saya() is not null);
+drop policy if exists "pembelian_item_baca" on public.pembelian_item;
+create policy "pembelian_item_baca" on public.pembelian_item
+  for select to authenticated using (public.peran_saya() is not null);
+
+-- Pesanan pembelian: dibaca Owner & Admin; dibuat / dibatalkan lewat fungsi.
+drop policy if exists "pesanan_pembelian_baca" on public.pesanan_pembelian;
+create policy "pesanan_pembelian_baca" on public.pesanan_pembelian
+  for select to authenticated using (public.peran_saya() in ('Owner', 'Admin'));
+drop policy if exists "pesanan_pembelian_item_baca" on public.pesanan_pembelian_item;
+create policy "pesanan_pembelian_item_baca" on public.pesanan_pembelian_item
+  for select to authenticated using (public.peran_saya() in ('Owner', 'Admin'));
 
 drop policy if exists "mutasi_stok_baca" on public.mutasi_stok;
 create policy "mutasi_stok_baca" on public.mutasi_stok
   for select to authenticated using (public.peran_saya() is not null);
 
-revoke insert, update, delete on public.transaksi, public.transaksi_item, public.mutasi_stok from authenticated;
-grant select on public.transaksi, public.transaksi_item, public.mutasi_stok to authenticated;
-grant update (status) on public.transaksi to authenticated;
+revoke insert, update, delete on public.penjualan, public.penjualan_item, public.pembelian,
+  public.pembelian_item, public.pesanan_pembelian, public.pesanan_pembelian_item, public.mutasi_stok
+  from authenticated;
+grant select on public.penjualan, public.penjualan_item, public.pembelian, public.pembelian_item,
+  public.pesanan_pembelian, public.pesanan_pembelian_item, public.mutasi_stok to authenticated;
+revoke all on function public.simpan_pesanan_pembelian(date, text, text, jsonb, text, numeric) from public;
+grant execute on function public.simpan_pesanan_pembelian(date, text, text, jsonb, text, numeric) to authenticated;
+revoke all on function public.batalkan_pesanan_pembelian(text) from public;
+grant execute on function public.batalkan_pesanan_pembelian(text) to authenticated;
+grant update (status, dicetak_pada) on public.penjualan, public.pembelian to authenticated;
 
 -- ============================================================================
--- 3. pengguna.sql: Pengguna (role & status akun), hak akses barang & hapus pelanggan
+-- 4. pengguna.sql: Pengguna (role & status akun), hak akses barang & hapus pelanggan
 -- ============================================================================
 
 -- ------------------------------------------------------------------ Tabel
 create table if not exists public.pengguna (
   id          uuid primary key references auth.users (id) on delete cascade,
-  email       text not null default '',
-  nama        text not null default '',
-  role        text not null default 'Sales' check (role in ('Owner', 'Admin', 'Sales')),
+  email       varchar(150) not null default '',   -- salinan email login, karena auth.users tidak bisa dibaca aplikasi
+  nama        varchar(100) not null default '',
+  role        varchar(10) not null default 'Sales' check (role in ('Owner', 'Admin', 'Sales')),
   aktif       boolean not null default false,
+  akses_menu  text[],                              -- halaman yang diatur Owner khusus orang ini; NULL = bawaan role
   dibuat_pada timestamptz not null default now(),
   diubah_pada timestamptz not null default now()
 );
+
+-- Database lama yang tabelnya sudah ada sebelum kolom akses_menu.
+alter table public.pengguna add column if not exists akses_menu text[];
 
 create index if not exists pengguna_role_idx on public.pengguna (role);
 
@@ -461,8 +927,8 @@ create trigger pengguna_diubah_pada before update on public.pengguna
 -- ------------------------------------------- Isi untuk akun yang sudah ada
 insert into public.pengguna (id, email, nama, role, aktif, dibuat_pada)
 select u.id,
-       coalesce(u.email, ''),
-       coalesce(nullif(trim(u.raw_user_meta_data ->> 'nama'), ''), split_part(coalesce(u.email, ''), '@', 1)),
+       left(coalesce(u.email, ''), 150),
+       left(coalesce(nullif(trim(u.raw_user_meta_data ->> 'nama'), ''), split_part(coalesce(u.email, ''), '@', 1)), 100),
        case u.raw_user_meta_data ->> 'role'
          when 'Owner'  then 'Owner'
          when 'Admin'  then 'Admin'
@@ -487,8 +953,8 @@ begin
   insert into public.pengguna (id, email, nama, role, aktif)
   values (
     new.id,
-    coalesce(new.email, ''),
-    coalesce(nullif(trim(new.raw_user_meta_data ->> 'nama'), ''), split_part(coalesce(new.email, ''), '@', 1)),
+    left(coalesce(new.email, ''), 150),
+    left(coalesce(nullif(trim(new.raw_user_meta_data ->> 'nama'), ''), split_part(coalesce(new.email, ''), '@', 1)), 100),
     'Sales',
     false
   )
@@ -520,11 +986,13 @@ grant execute on function public.is_owner() to authenticated;
 
 alter table public.pengguna enable row level security;
 
--- Tiap orang boleh membaca barisnya sendiri; Owner boleh membaca semuanya.
+-- Tiap orang boleh membaca barisnya sendiri; Owner & Admin boleh membaca semuanya
+-- (Admin perlu nama sales di halaman Kunjungan & Pesanan Sales, karena nama
+-- salesman tidak lagi disalin ke tabel kunjungan / pesanan_penjualan).
 drop policy if exists "pengguna_baca" on public.pengguna;
 create policy "pengguna_baca" on public.pengguna
   for select to authenticated
-  using (id = auth.uid() or public.is_owner());
+  using (id = auth.uid() or public.peran_saya() in ('Owner', 'Admin'));
 
 -- Hanya Owner yang boleh mengubah. Tidak ada policy insert/delete: baris dibuat
 -- oleh trigger di atas dan terhapus otomatis bersama akunnya.
@@ -538,7 +1006,7 @@ create policy "pengguna_ubah" on public.pengguna
 revoke all on public.pengguna from anon;
 revoke update on public.pengguna from authenticated;
 grant select on public.pengguna to authenticated;
-grant update (nama, role, aktif) on public.pengguna to authenticated;
+grant update (nama, role, aktif, akses_menu) on public.pengguna to authenticated;
 
 -- ----------------------------------------------- Jaga Owner terakhir
 -- Supaya tidak ada yang mengunci dirinya sendiri: harus selalu ada minimal
@@ -598,7 +1066,7 @@ create policy "pelanggan_hapus" on public.pelanggan
   for delete to authenticated using (public.peran_saya() in ('Owner', 'Admin'));
 
 -- ============================================================================
--- 4. satuan_barang_ringkas.sql: Satuan Bh/Lusin/Pasang dan isi Kotak/Dus dari price list
+-- 5. satuan_barang_ringkas.sql: Satuan Bh/Lusin/Pasang dan isi Kotak/Dus dari price list
 -- ============================================================================
 
 -- Versi ringkas satuan_barang.sql: hasil sama, tetapi dihitung langsung dari
@@ -611,8 +1079,8 @@ create policy "pelanggan_hapus" on public.pelanggan
 -- Hanya barang dari price list yang satuannya belum pernah diubah (masih 'Pcs'
 -- dan belum punya isi). Aman dijalankan ulang.
 
-alter table public.barang add column if not exists isi_kotak integer not null default 0;
-alter table public.barang add column if not exists isi_dus integer not null default 0;
+alter table public.barang add column if not exists isi_kotak smallint not null default 0;
+alter table public.barang add column if not exists isi_dus smallint not null default 0;
 
 with tebak as (
   select kode, isi_pack_1, isi_pack_2,
@@ -638,61 +1106,6 @@ from isi i
 where b.kode = i.kode;
 
 -- ============================================================================
--- 5. supplier.sql: Tabel supplier
--- ============================================================================
-
--- Data supplier (dipakai di Pembelian). Jalankan SETELAH transaksi.sql dan
--- pengguna.sql (memakai fungsi peran_saya()). Aman dijalankan ulang.
---
--- Hak akses: semua akun aktif boleh membaca; hanya Owner & Admin yang boleh
--- menambah, mengubah, atau menghapus.
-
-create table if not exists public.supplier (
-  kode        text primary key,           -- mis. SUP001 (dibuat otomatis oleh aplikasi)
-  nama        text not null,
-  telepon     text not null default '',
-  alamat      text not null default '',
-  daerah      text not null default '',     -- kota / kabupaten, mis. Medan
-  dibuat_pada timestamptz not null default now(),
-  diubah_pada timestamptz not null default now()
-);
-
-create index if not exists supplier_nama_idx on public.supplier (nama);
-
-create or replace function public.set_diubah_pada()
-returns trigger language plpgsql as $$
-begin
-  new.diubah_pada = now();
-  return new;
-end $$;
-
-drop trigger if exists supplier_diubah_pada on public.supplier;
-create trigger supplier_diubah_pada before update on public.supplier
-  for each row execute function public.set_diubah_pada();
-
-alter table public.supplier enable row level security;
-
-drop policy if exists "supplier_baca" on public.supplier;
-create policy "supplier_baca" on public.supplier
-  for select to authenticated using (public.peran_saya() is not null);
-
-drop policy if exists "supplier_tambah" on public.supplier;
-create policy "supplier_tambah" on public.supplier
-  for insert to authenticated with check (public.peran_saya() in ('Owner', 'Admin'));
-
-drop policy if exists "supplier_ubah" on public.supplier;
-create policy "supplier_ubah" on public.supplier
-  for update to authenticated
-  using (public.peran_saya() in ('Owner', 'Admin'))
-  with check (public.peran_saya() in ('Owner', 'Admin'));
-
-drop policy if exists "supplier_hapus" on public.supplier;
-create policy "supplier_hapus" on public.supplier
-  for delete to authenticated using (public.peran_saya() in ('Owner', 'Admin'));
-
-grant select, insert, update, delete on public.supplier to authenticated;
-
--- ============================================================================
 -- 6. pengaturan.sql: Profil toko & pengaturan faktur
 -- ============================================================================
 
@@ -705,11 +1118,11 @@ grant select, insert, update, delete on public.supplier to authenticated;
 -- Owner & Admin yang boleh mengubah.
 
 create table if not exists public.pengaturan_toko (
-  id          integer primary key default 1 check (id = 1),
-  nama        text not null default 'Sinar Sehati',
+  id          smallint primary key default 1 check (id = 1),
+  nama        varchar(100) not null default 'Sinar Sehati',
   alamat      text not null default '',
-  telepon     text not null default '',
-  email       text not null default '',
+  telepon     varchar(20) not null default '',
+  email       varchar(150) not null default '',
   faktur      jsonb not null default '{}'::jsonb,  -- ukuran kertas, judul, rangkap, dll.
   diubah_pada timestamptz not null default now()
 );
@@ -750,84 +1163,40 @@ grant update (nama, alamat, telepon, email, faktur) on public.pengaturan_toko to
 -- 7. sales.sql: Kunjungan & pesanan sales, fungsi check-in/out dan simpan pesanan
 -- ============================================================================
 
--- Kunjungan & pesanan sales (aplikasi Android sales -> website owner/admin).
+-- Salesman, kunjungan, dan pesanan penjualan (aplikasi Android salesman -> website owner/admin).
 --
--- Jalankan SETELAH transaksi.sql dan pengguna.sql (memakai fungsi peran_saya()
--- dan tabel pengguna). Aman dijalankan ulang.
+-- Jalankan SETELAH transaksi.sql dan pengguna.sql (memakai fungsi peran_saya(),
+-- tabel pengguna, dan tabel penjualan). Aman dijalankan ulang.
 --
---   kunjungan            : check-in / check-out sales di outlet (waktu + GPS)
---   kunjungan_aktivitas  : catatan aktivitas sales selama kunjungan
---   pesanan_sales        : pesanan outlet yang diambil sales (status Baru/Diproses/Dibatalkan)
---   pesanan_sales_item   : barang dalam pesanan (qty & harga per satuan, isi dus/kotak)
+--   salesman                : data salesman; login memakai akun di tabel pengguna (id_pengguna)
+--   kunjungan               : check-in / check-out salesman di outlet (waktu + GPS)
+--   kunjungan_aktivitas     : catatan aktivitas salesman selama kunjungan (1 kunjungan, banyak aktivitas)
+--   pesanan_penjualan       : pesanan pelanggan yang diambil salesman (status Baru/Diproses/Dibatalkan)
+--   pesanan_penjualan_item  : barang dalam pesanan (qty & harga per satuan, isi dus/kotak)
 --
--- Hak akses: Owner & Admin melihat semua dan memproses pesanan; Sales hanya melihat
+-- Alur penjualan grosir: salesman mencatat pesanan penjualan -> Owner/Admin
+-- memprosesnya menjadi pengiriman (tabel penjualan, kolom kode_pesanan).
+--
+-- Hak akses: Owner & Admin melihat semua dan memproses pesanan; salesman hanya melihat
 -- data miliknya sendiri. Data baru dibuat lewat fungsi di bawah (check_in_kunjungan,
--- check_out_kunjungan, tambah_aktivitas_kunjungan, simpan_pesanan_sales), bukan insert
--- langsung, supaya waktu, nomor, dan harga ditentukan server dan tidak bisa dipalsukan.
+-- check_out_kunjungan, tambah_aktivitas_kunjungan, simpan_pesanan_penjualan), bukan
+-- insert langsung, supaya waktu, nomor, dan harga ditentukan server dan tidak bisa dipalsukan.
+--
+-- Normalisasi: nama salesman dan nama / daerah outlet TIDAK disalin ke tabel ini.
+-- Cukup kode_salesman dan kode_pelanggan (FOREIGN KEY); nama diambil lewat JOIN.
 
-create table if not exists public.kunjungan (
-  kode        text primary key,                       -- KJ00001
-  sales_id    uuid default auth.uid() references auth.users (id) on delete set null,
-  sales_nama  text not null,
-  outlet      text not null,                          -- nama pelanggan yang dikunjungi
-  daerah      text not null default '',
-  check_in    timestamptz not null default now(),
-  check_out   timestamptz,
-  lat_in      double precision,
-  lng_in      double precision,
-  lat_out     double precision,
-  lng_out     double precision,
-  catatan     text not null default '',
-  dibuat_pada timestamptz not null default now()
+-- ----------------------------------------------------------------- salesman
+create table if not exists public.salesman (
+  kode        varchar(10) primary key,                -- SLS001
+  id_pengguna uuid unique references public.pengguna (id) on delete set null,  -- akun login aplikasi Android
+  nama        varchar(100) not null,
+  telepon     varchar(20) not null default '',
+  alamat      text not null default '',
+  daerah      varchar(50) not null default '',        -- wilayah kunjungan
+  aktif       boolean not null default true,
+  dibuat_pada timestamptz not null default now(),
+  diubah_pada timestamptz not null default now()
 );
-
-create index if not exists kunjungan_check_in_idx on public.kunjungan (check_in desc);
-create index if not exists kunjungan_sales_idx on public.kunjungan (sales_id);
-
-create table if not exists public.kunjungan_aktivitas (
-  id              bigint generated always as identity primary key,
-  kode_kunjungan  text not null references public.kunjungan (kode) on delete cascade on update cascade,
-  waktu           timestamptz not null default now(),
-  keterangan      text not null
-);
-
-create index if not exists kunjungan_aktivitas_kode_idx on public.kunjungan_aktivitas (kode_kunjungan);
-
-create table if not exists public.pesanan_sales (
-  kode            text primary key,                   -- PS00001
-  sales_id        uuid default auth.uid() references auth.users (id) on delete set null,
-  sales_nama      text not null,
-  outlet          text not null,
-  daerah          text not null default '',
-  tanggal         timestamptz not null default now(),
-  status          text not null default 'Baru' check (status in ('Baru', 'Diproses', 'Dibatalkan')),
-  catatan         text not null default '',
-  diskon          numeric(14, 2) not null default 0,  -- potongan seluruh pesanan (rupiah)
-  kode_kunjungan  text references public.kunjungan (kode) on delete set null on update cascade,
-  kode_penjualan  text,                               -- diisi saat diproses menjadi penjualan
-  diproses_oleh   text,
-  dibuat_pada     timestamptz not null default now(),
-  diubah_pada     timestamptz not null default now()
-);
-
-create index if not exists pesanan_sales_status_idx on public.pesanan_sales (status, tanggal desc);
-create index if not exists pesanan_sales_sales_idx on public.pesanan_sales (sales_id);
-
-create table if not exists public.pesanan_sales_item (
-  id            bigint generated always as identity primary key,
-  kode_pesanan  text not null references public.pesanan_sales (kode) on delete cascade on update cascade,
-  urutan        integer not null default 0,
-  kode_barang   text not null,
-  nama_barang   text not null,
-  satuan        text not null,
-  qty           integer not null check (qty > 0),
-  harga         numeric(14, 2) not null,              -- per satuan transaksi (mis. per Dus)
-  diskon        numeric(5, 2) not null default 0,     -- persen per barang
-  isi           integer not null default 1,           -- isi satu satuan dalam satuan dasar
-  satuan_dasar  text not null default ''
-);
-
-create index if not exists pesanan_sales_item_kode_idx on public.pesanan_sales_item (kode_pesanan);
 
 create or replace function public.set_diubah_pada()
 returns trigger language plpgsql as $$
@@ -836,26 +1205,216 @@ begin
   return new;
 end $$;
 
-drop trigger if exists pesanan_sales_diubah_pada on public.pesanan_sales;
-create trigger pesanan_sales_diubah_pada before update on public.pesanan_sales
+drop trigger if exists salesman_diubah_pada on public.salesman;
+create trigger salesman_diubah_pada before update on public.salesman
+  for each row execute function public.set_diubah_pada();
+
+-- Kode salesman milik akun yang login (null kalau bukan salesman aktif).
+create or replace function public.salesman_saya()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select kode from public.salesman where id_pengguna = auth.uid() and aktif limit 1
+$$;
+
+revoke all on function public.salesman_saya() from public;
+grant execute on function public.salesman_saya() to authenticated;
+
+-- Akun Sales yang sudah disetujui (aktif) otomatis punya data salesman (dilengkapi
+-- di menu Data Salesman). Kalau role-nya diganti dari Sales, salesman dinonaktifkan.
+create or replace function public.buat_salesman_dari_pengguna()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_n integer;
+begin
+  if new.role = 'Sales' and new.aktif then
+    if exists (select 1 from public.salesman where id_pengguna = new.id) then
+      update public.salesman set aktif = true where id_pengguna = new.id and not aktif;
+    else
+      perform pg_advisory_xact_lock(hashtext('nomor_salesman'));
+      select coalesce(max(substring(kode from 4)::int), 0) + 1 into v_n
+      from public.salesman where kode ~ '^SLS[0-9]+$';
+      insert into public.salesman (kode, id_pengguna, nama)
+      values ('SLS' || lpad(v_n::text, 3, '0'), new.id, left(coalesce(nullif(new.nama, ''), new.email), 100));
+    end if;
+  elsif tg_op = 'UPDATE' and old.role = 'Sales' and new.role <> 'Sales' then
+    update public.salesman set aktif = false where id_pengguna = new.id;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists pengguna_buat_salesman on public.pengguna;
+create trigger pengguna_buat_salesman
+  after insert or update of role, aktif on public.pengguna
+  for each row execute function public.buat_salesman_dari_pengguna();
+
+-- Akun Sales aktif yang sudah ada.
+do $$
+declare
+  p   record;
+  v_n integer;
+begin
+  for p in
+    select g.id, g.nama, g.email from public.pengguna g
+    where g.role = 'Sales' and g.aktif
+      and not exists (select 1 from public.salesman s where s.id_pengguna = g.id)
+    order by g.dibuat_pada
+  loop
+    select coalesce(max(substring(kode from 4)::int), 0) + 1 into v_n
+    from public.salesman where kode ~ '^SLS[0-9]+$';
+    insert into public.salesman (kode, id_pengguna, nama)
+    values ('SLS' || lpad(v_n::text, 3, '0'), p.id, left(coalesce(nullif(p.nama, ''), p.email), 100));
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------- kunjungan
+create table if not exists public.kunjungan (
+  kode           varchar(10) primary key,                -- KJ00001
+  kode_salesman  varchar(10) not null,                   -- salesman yang berkunjung
+  kode_pelanggan varchar(10) not null,                   -- outlet yang dikunjungi
+  check_in       timestamptz not null default now(),
+  check_out      timestamptz,                            -- null selama kunjungan berjalan
+  lat_in         double precision,
+  lng_in         double precision,
+  lat_out        double precision,
+  lng_out        double precision,
+  catatan        text not null default '',
+  dibuat_pada    timestamptz not null default now(),
+  constraint kunjungan_kode_salesman_fkey foreign key (kode_salesman)
+    references public.salesman (kode) on update cascade on delete restrict,
+  constraint kunjungan_kode_pelanggan_fkey foreign key (kode_pelanggan)
+    references public.pelanggan (kode) on update cascade on delete restrict
+);
+
+-- Foto toko & selfie sales saat check-in (lokasi file di Supabase Storage,
+-- bucket privat foto-kunjungan, folder = id akun sales). Wajib untuk check-in
+-- baru; kunjungan lama boleh kosong.
+alter table public.kunjungan add column if not exists foto_toko text;
+alter table public.kunjungan add column if not exists foto_selfie text;
+
+insert into storage.buckets (id, name, public)
+values ('foto-kunjungan', 'foto-kunjungan', false)
+on conflict (id) do nothing;
+
+-- Sales hanya boleh mengunggah ke foldernya sendiri; Owner/Admin boleh melihat
+-- semua foto, sales hanya fotonya sendiri.
+drop policy if exists "foto_kunjungan_unggah" on storage.objects;
+create policy "foto_kunjungan_unggah" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'foto-kunjungan' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "foto_kunjungan_ganti" on storage.objects;
+create policy "foto_kunjungan_ganti" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'foto-kunjungan' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "foto_kunjungan_baca" on storage.objects;
+create policy "foto_kunjungan_baca" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'foto-kunjungan'
+    and ((storage.foldername(name))[1] = auth.uid()::text or public.peran_saya() in ('Owner', 'Admin'))
+  );
+
+create index if not exists kunjungan_check_in_idx on public.kunjungan (check_in desc);
+create index if not exists kunjungan_salesman_idx on public.kunjungan (kode_salesman);
+create index if not exists kunjungan_pelanggan_idx on public.kunjungan (kode_pelanggan);
+
+create table if not exists public.kunjungan_aktivitas (
+  id              bigint generated always as identity primary key,
+  kode_kunjungan  varchar(10) not null references public.kunjungan (kode) on delete cascade on update cascade,
+  waktu           timestamptz not null default now(),
+  keterangan      text not null
+);
+
+create index if not exists kunjungan_aktivitas_kode_idx on public.kunjungan_aktivitas (kode_kunjungan);
+
+-- -------------------------------------------------------- pesanan_penjualan
+create table if not exists public.pesanan_penjualan (
+  kode            varchar(10) primary key,               -- PS00001
+  kode_salesman   varchar(10) not null,                  -- salesman yang mengambil pesanan
+  kode_pelanggan  varchar(10) not null,                  -- outlet yang memesan
+  tanggal         timestamptz not null default now(),
+  status          varchar(10) not null default 'Baru' check (status in ('Baru', 'Diproses', 'Dibatalkan')),
+  catatan         text not null default '',
+  diskon          numeric(14, 2) not null default 0 check (diskon >= 0),  -- potongan seluruh pesanan (rupiah)
+  kode_kunjungan  varchar(10),
+  diproses_oleh   uuid,                                  -- Owner/Admin yang memproses / membatalkan
+  dibuat_pada     timestamptz not null default now(),
+  diubah_pada     timestamptz not null default now(),
+  constraint pesanan_penjualan_kode_salesman_fkey foreign key (kode_salesman)
+    references public.salesman (kode) on update cascade on delete restrict,
+  constraint pesanan_penjualan_kode_pelanggan_fkey foreign key (kode_pelanggan)
+    references public.pelanggan (kode) on update cascade on delete restrict,
+  constraint pesanan_penjualan_kode_kunjungan_fkey foreign key (kode_kunjungan)
+    references public.kunjungan (kode) on update cascade on delete set null,
+  constraint pesanan_penjualan_diproses_oleh_fkey foreign key (diproses_oleh)
+    references public.pengguna (id) on delete set null
+);
+
+create index if not exists pesanan_penjualan_status_idx on public.pesanan_penjualan (status, tanggal desc);
+create index if not exists pesanan_penjualan_salesman_idx on public.pesanan_penjualan (kode_salesman);
+
+create table if not exists public.pesanan_penjualan_item (
+  id            bigint generated always as identity primary key,
+  kode_pesanan  varchar(10) not null references public.pesanan_penjualan (kode) on delete cascade on update cascade,
+  urutan        smallint not null default 0,
+  kode_barang   varchar(20) not null references public.barang (kode) on update cascade on delete restrict,
+  satuan        varchar(20) not null,                   -- satuan yang dipilih saat memesan (Pcs/Kotak/Dus)
+  isi           smallint not null default 1 check (isi > 0),  -- isi 1 satuan itu dalam satuan dasar barang
+  qty           integer not null check (qty > 0),
+  harga         numeric(14, 2) not null,                -- per satuan pesanan (mis. per Dus)
+  diskon        numeric(5, 2) not null default 0 check (diskon between 0 and 100)  -- persen per barang
+);
+
+create index if not exists pesanan_penjualan_item_kode_idx on public.pesanan_penjualan_item (kode_pesanan);
+
+-- Penjualan (pengiriman) mencatat nomor pesanan asalnya. Dipasang di sini karena
+-- tabel pesanan_penjualan baru ada setelah transaksi.sql.
+do $$ begin
+  alter table public.penjualan add constraint penjualan_kode_pesanan_fkey
+    foreign key (kode_pesanan) references public.pesanan_penjualan (kode) on update cascade on delete restrict;
+exception when duplicate_object then null; end $$;
+
+drop trigger if exists pesanan_penjualan_diubah_pada on public.pesanan_penjualan;
+create trigger pesanan_penjualan_diubah_pada before update on public.pesanan_penjualan
   for each row execute function public.set_diubah_pada();
 
 -- -------------------------------------------------------------- Keamanan
+alter table public.salesman enable row level security;
 alter table public.kunjungan enable row level security;
 alter table public.kunjungan_aktivitas enable row level security;
-alter table public.pesanan_sales enable row level security;
-alter table public.pesanan_sales_item enable row level security;
+alter table public.pesanan_penjualan enable row level security;
+alter table public.pesanan_penjualan_item enable row level security;
 
--- Kunjungan: Owner/Admin melihat semua, Sales hanya miliknya. Tidak ada policy
--- insert/update untuk kunjungan dan pesanan baru (lewat fungsi saja); hanya
--- Owner yang boleh menghapus.
+-- Salesman: semua akun aktif boleh membaca (nama salesman di kunjungan & pesanan);
+-- Owner & Admin mengelola datanya.
+drop policy if exists "salesman_baca" on public.salesman;
+create policy "salesman_baca" on public.salesman
+  for select to authenticated using (public.peran_saya() is not null);
+drop policy if exists "salesman_tambah" on public.salesman;
+create policy "salesman_tambah" on public.salesman
+  for insert to authenticated with check (public.peran_saya() in ('Owner', 'Admin'));
+drop policy if exists "salesman_ubah" on public.salesman;
+create policy "salesman_ubah" on public.salesman
+  for update to authenticated
+  using (public.peran_saya() in ('Owner', 'Admin'))
+  with check (public.peran_saya() in ('Owner', 'Admin'));
+drop policy if exists "salesman_hapus" on public.salesman;
+create policy "salesman_hapus" on public.salesman
+  for delete to authenticated using (public.peran_saya() = 'Owner');
+
+-- Kunjungan: Owner/Admin melihat semua, salesman hanya miliknya. Tidak ada policy
+-- insert/update (lewat fungsi saja); hanya Owner yang boleh menghapus.
 drop policy if exists "kunjungan_baca" on public.kunjungan;
 create policy "kunjungan_baca" on public.kunjungan
   for select to authenticated
-  using (public.peran_saya() in ('Owner', 'Admin') or sales_id = auth.uid());
-
-drop policy if exists "kunjungan_tambah" on public.kunjungan;
-drop policy if exists "kunjungan_ubah" on public.kunjungan;
+  using (public.peran_saya() in ('Owner', 'Admin') or kode_salesman = public.salesman_saya());
 
 drop policy if exists "kunjungan_hapus" on public.kunjungan;
 create policy "kunjungan_hapus" on public.kunjungan
@@ -867,37 +1426,32 @@ create policy "aktivitas_baca" on public.kunjungan_aktivitas
   for select to authenticated
   using (exists (select 1 from public.kunjungan k where k.kode = kode_kunjungan));
 
-drop policy if exists "aktivitas_tambah" on public.kunjungan_aktivitas;
-
 -- Pesanan: Owner/Admin mengubah status (memproses / membatalkan).
-drop policy if exists "pesanan_baca" on public.pesanan_sales;
-create policy "pesanan_baca" on public.pesanan_sales
+drop policy if exists "pesanan_baca" on public.pesanan_penjualan;
+create policy "pesanan_baca" on public.pesanan_penjualan
   for select to authenticated
-  using (public.peran_saya() in ('Owner', 'Admin') or sales_id = auth.uid());
+  using (public.peran_saya() in ('Owner', 'Admin') or kode_salesman = public.salesman_saya());
 
-drop policy if exists "pesanan_tambah" on public.pesanan_sales;
-
-drop policy if exists "pesanan_ubah" on public.pesanan_sales;
-create policy "pesanan_ubah" on public.pesanan_sales
+drop policy if exists "pesanan_ubah" on public.pesanan_penjualan;
+create policy "pesanan_ubah" on public.pesanan_penjualan
   for update to authenticated
   using (public.peran_saya() in ('Owner', 'Admin'))
   with check (public.peran_saya() in ('Owner', 'Admin'));
 
-drop policy if exists "pesanan_hapus" on public.pesanan_sales;
-create policy "pesanan_hapus" on public.pesanan_sales
+drop policy if exists "pesanan_hapus" on public.pesanan_penjualan;
+create policy "pesanan_hapus" on public.pesanan_penjualan
   for delete to authenticated using (public.peran_saya() = 'Owner');
 
-drop policy if exists "pesanan_item_baca" on public.pesanan_sales_item;
-create policy "pesanan_item_baca" on public.pesanan_sales_item
+drop policy if exists "pesanan_item_baca" on public.pesanan_penjualan_item;
+create policy "pesanan_item_baca" on public.pesanan_penjualan_item
   for select to authenticated
-  using (exists (select 1 from public.pesanan_sales p where p.kode = kode_pesanan));
+  using (exists (select 1 from public.pesanan_penjualan p where p.kode = kode_pesanan));
 
-drop policy if exists "pesanan_item_tambah" on public.pesanan_sales_item;
-
+grant select, insert, update, delete on public.salesman to authenticated;
 grant select, update, delete on public.kunjungan, public.kunjungan_aktivitas,
-  public.pesanan_sales, public.pesanan_sales_item to authenticated;
+  public.pesanan_penjualan, public.pesanan_penjualan_item to authenticated;
 revoke insert on public.kunjungan, public.kunjungan_aktivitas,
-  public.pesanan_sales, public.pesanan_sales_item from authenticated;
+  public.pesanan_penjualan, public.pesanan_penjualan_item from authenticated;
 
 -- ------------------------------------------------------------ jarak_meter
 -- Jarak dua titik GPS dalam meter (rumus haversine).
@@ -914,50 +1468,56 @@ as $$
 $$;
 
 -- ------------------------------------------------------ check_in_kunjungan
--- Sales (atau Owner, untuk uji coba) check-in di outlet. Waktu dari server.
--- Syarat sah: lokasi GPS wajib, dan sales harus berada dalam radius 100 m dari
--- titik outlet yang didaftarkan Owner/Admin di Data Pelanggan.
+-- Salesman check-in di outlet. Waktu dari server.
+-- Syarat sah: akun terdaftar sebagai salesman aktif, lokasi GPS wajib, dan berada
+-- dalam radius 100 m dari titik outlet yang didaftarkan di Data Pelanggan.
 -- p_kode_pelanggan kosong = outlet baru: didaftarkan ke Data Pelanggan dengan
--- titik lokasi = lokasi sales saat ini.
--- Satu orang hanya boleh punya satu kunjungan yang belum check-out.
--- Mengembalikan nomor kunjungan (KJ00001). Nomor 'KJT..' (data contoh) tidak
--- ikut dihitung.
+-- titik lokasi = lokasi salesman saat ini.
+-- Satu salesman hanya boleh punya satu kunjungan yang belum check-out.
+-- Mengembalikan nomor kunjungan (KJ00001). Nomor 'KJT..' (data contoh) tidak dihitung.
 drop function if exists public.check_in_kunjungan(text, text, double precision, double precision, text);
+drop function if exists public.check_in_kunjungan(text, text, double precision, double precision, text, text);
 create or replace function public.check_in_kunjungan(
   p_outlet         text,
   p_daerah         text default '',
   p_lat            double precision default null,
   p_lng            double precision default null,
   p_catatan        text default '',
-  p_kode_pelanggan text default null
+  p_kode_pelanggan text default null,
+  p_foto_toko      text default null,
+  p_foto_selfie    text default null
 ) returns text
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
-  v_nama   text;
-  v_peran  text;
-  v_aktif  text;
-  v_n      integer;
-  v_kode   text;
-  v_jarak  double precision;
-  v_outlet text;
-  v_daerah text;
-  p        public.pelanggan;
+  v_sales     text := public.salesman_saya();
+  v_aktif     text;
+  v_n         integer;
+  v_kode      text;
+  v_jarak     double precision;
+  v_pelanggan text;
+  p           public.pelanggan;
 begin
-  select nama, role into v_nama, v_peran from public.pengguna where id = auth.uid() and aktif;
-  if v_peran is null then
+  if public.peran_saya() is null then
     raise exception 'Akun Anda belum aktif.';
   end if;
-  if v_peran = 'Admin' then
-    raise exception 'Check-in kunjungan hanya untuk Sales.';
+  if v_sales is null then
+    raise exception 'Akun Anda belum terdaftar sebagai salesman aktif.';
   end if;
   if p_lat is null or p_lng is null then
     raise exception 'Lokasi GPS wajib untuk check-in. Izinkan akses lokasi lalu coba lagi.';
   end if;
+  -- Foto toko & selfie wajib, dan harus berada di folder milik akun ini.
+  if coalesce(p_foto_toko, '') not like auth.uid()::text || '/%' then
+    raise exception 'Foto toko wajib untuk check-in.';
+  end if;
+  if coalesce(p_foto_selfie, '') not like auth.uid()::text || '/%' then
+    raise exception 'Foto selfie wajib untuk check-in.';
+  end if;
 
-  select kode into v_aktif from public.kunjungan where sales_id = auth.uid() and check_out is null limit 1;
+  select kode into v_aktif from public.kunjungan where kode_salesman = v_sales and check_out is null limit 1;
   if v_aktif is not null then
     raise exception 'Anda masih punya kunjungan yang belum check-out (%).', v_aktif;
   end if;
@@ -975,10 +1535,9 @@ begin
       raise exception 'Anda berada % m dari %. Check-in hanya bisa dalam radius 100 m dari outlet.',
         round(v_jarak), p.nama;
     end if;
-    v_outlet := p.nama;
-    v_daerah := p.daerah;
+    v_pelanggan := p.kode;
   else
-    -- Outlet baru dari lapangan: daftarkan dengan titik lokasi sales saat ini.
+    -- Outlet baru dari lapangan: daftarkan dengan titik lokasi salesman saat ini.
     if coalesce(trim(p_outlet), '') = '' then
       raise exception 'Pilih outlet terlebih dahulu.';
     end if;
@@ -988,10 +1547,9 @@ begin
     perform pg_advisory_xact_lock(hashtext('nomor_pelanggan'));
     select coalesce(max(substring(kode from 4)::int), 0) + 1 into v_n
     from public.pelanggan where kode ~ '^PLG[0-9]+$';
+    v_pelanggan := 'PLG' || lpad(v_n::text, 3, '0');
     insert into public.pelanggan (kode, nama, daerah, lat, lng)
-    values ('PLG' || lpad(v_n::text, 3, '0'), trim(p_outlet), coalesce(p_daerah, ''), p_lat, p_lng);
-    v_outlet := trim(p_outlet);
-    v_daerah := coalesce(p_daerah, '');
+    values (v_pelanggan, left(trim(p_outlet), 100), left(coalesce(p_daerah, ''), 50), p_lat, p_lng);
   end if;
 
   perform pg_advisory_xact_lock(hashtext('nomor_kunjungan'));
@@ -999,14 +1557,15 @@ begin
   from public.kunjungan where kode ~ '^KJ[0-9]+$';
   v_kode := 'KJ' || lpad(v_n::text, 5, '0');
 
-  insert into public.kunjungan (kode, sales_id, sales_nama, outlet, daerah, check_in, lat_in, lng_in, catatan)
-  values (v_kode, auth.uid(), v_nama, v_outlet, v_daerah, now(), p_lat, p_lng,
-          coalesce(trim(p_catatan), ''));
+  insert into public.kunjungan
+    (kode, kode_salesman, kode_pelanggan, check_in, lat_in, lng_in, catatan, foto_toko, foto_selfie)
+  values (v_kode, v_sales, v_pelanggan, now(), p_lat, p_lng, coalesce(trim(p_catatan), ''),
+          p_foto_toko, p_foto_selfie);
   return v_kode;
 end $$;
 
 -- ----------------------------------------------------- check_out_kunjungan
--- Check-out baru bisa minimal 30 menit setelah check-in (syarat kunjungan sah).
+-- Check-out baru bisa minimal 10 menit setelah check-in (syarat kunjungan sah).
 create or replace function public.check_out_kunjungan(
   p_kode    text,
   p_lat     double precision default null,
@@ -1019,15 +1578,16 @@ set search_path = public
 as $$
 declare
   v_masuk timestamptz;
+  v_sales text := public.salesman_saya();
 begin
   if public.peran_saya() is null then
     raise exception 'Akun Anda belum aktif.';
   end if;
   select check_in into v_masuk from public.kunjungan
-  where kode = p_kode and sales_id = auth.uid() and check_out is null;
-  if v_masuk is not null and now() - v_masuk < interval '30 minutes' then
-    raise exception 'Check-out baru bisa 30 menit setelah check-in (sisa % menit).',
-      ceil(extract(epoch from (v_masuk + interval '30 minutes' - now())) / 60);
+  where kode = p_kode and kode_salesman = v_sales and check_out is null;
+  if v_masuk is not null and now() - v_masuk < interval '10 minutes' then
+    raise exception 'Check-out baru bisa 10 menit setelah check-in (sisa % menit).',
+      ceil(extract(epoch from (v_masuk + interval '10 minutes' - now())) / 60);
   end if;
   update public.kunjungan
   set check_out = now(),
@@ -1038,7 +1598,7 @@ begin
         when catatan = '' then trim(p_catatan)
         else catatan || E'\n' || trim(p_catatan)
       end
-  where kode = p_kode and sales_id = auth.uid() and check_out is null;
+  where kode = p_kode and kode_salesman = v_sales and check_out is null;
   if not found then
     raise exception 'Kunjungan % tidak ditemukan atau sudah check-out.', p_kode;
   end if;
@@ -1061,33 +1621,38 @@ begin
   insert into public.kunjungan_aktivitas (kode_kunjungan, waktu, keterangan)
   select k.kode, now(), trim(p_keterangan)
   from public.kunjungan k
-  where k.kode = p_kode and k.sales_id = auth.uid() and k.check_out is null;
+  where k.kode = p_kode and k.kode_salesman = public.salesman_saya() and k.check_out is null;
   if not found then
     raise exception 'Kunjungan % tidak ditemukan atau sudah check-out.', p_kode;
   end if;
 end $$;
 
--- ---------------------------------------------------- simpan_pesanan_sales
+-- ----------------------------------------------- simpan_pesanan_penjualan
 -- p_items: [{"kode_barang": "...", "satuan": "Dus", "qty": 1, "harga": 846000, "diskon": 5}, ...]
--- (harga per satuan transaksi; diskon = persen per barang). Untuk Sales harga
+-- (harga per satuan transaksi; diskon = persen per barang). Untuk salesman harga
 -- selalu dihitung dari harga jual di data barang x isi satuan (tidak bisa diubah),
 -- seperti simpan_transaksi. Isi satuan dihitung ulang dari data barang.
+-- p_kode_pelanggan: kode outlet; kalau kosong dicari dari nama di p_outlet.
+-- Pesanan dicatat atas nama salesman yang login.
 -- Mengembalikan nomor pesanan (PS00001). Nomor 'PST..' (contoh) tidak dihitung.
-create or replace function public.simpan_pesanan_sales(
+drop function if exists public.simpan_pesanan_sales(text, text, text, text, jsonb, numeric);
+drop function if exists public.simpan_pesanan_sales(text, text, text, text, jsonb, numeric, text);
+create or replace function public.simpan_pesanan_penjualan(
   p_outlet         text,
-  p_daerah         text,
   p_catatan        text,
   p_kode_kunjungan text,
   p_items          jsonb,
-  p_diskon         numeric default 0
+  p_diskon         numeric default 0,
+  p_kode_pelanggan text default null
 ) returns text
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
-  v_nama   text;
-  v_peran  text;
+  v_peran  text := public.peran_saya();
+  v_sales  text := public.salesman_saya();
+  v_plg    text := nullif(trim(coalesce(p_kode_pelanggan, '')), '');
   v_n      integer;
   v_kode   text;
   v_it     jsonb;
@@ -1098,12 +1663,20 @@ declare
   v_satuan text;
   b        public.barang;
 begin
-  select nama, role into v_nama, v_peran from public.pengguna where id = auth.uid() and aktif;
   if v_peran is null then
     raise exception 'Akun Anda belum aktif.';
   end if;
-  if coalesce(trim(p_outlet), '') = '' then
-    raise exception 'Pilih outlet terlebih dahulu.';
+  if v_sales is null then
+    raise exception 'Akun Anda belum terdaftar sebagai salesman aktif.';
+  end if;
+  if v_plg is null then
+    select kode into v_plg from public.pelanggan
+    where lower(nama) = lower(trim(coalesce(p_outlet, ''))) order by kode limit 1;
+  elsif not exists (select 1 from public.pelanggan where kode = v_plg) then
+    v_plg := null;
+  end if;
+  if v_plg is null then
+    raise exception 'Pilih outlet yang terdaftar di Data Pelanggan.';
   end if;
   if p_items is null or jsonb_array_length(p_items) = 0 then
     raise exception 'Tambahkan minimal satu barang.';
@@ -1112,21 +1685,20 @@ begin
     raise exception 'Diskon tidak boleh negatif.';
   end if;
   if p_kode_kunjungan is not null and not exists (
-    select 1 from public.kunjungan where kode = p_kode_kunjungan and sales_id = auth.uid()
+    select 1 from public.kunjungan where kode = p_kode_kunjungan and kode_salesman = v_sales
   ) then
     raise exception 'Kunjungan % tidak ditemukan.', p_kode_kunjungan;
   end if;
 
-  perform pg_advisory_xact_lock(hashtext('nomor_pesanan_sales'));
+  perform pg_advisory_xact_lock(hashtext('nomor_pesanan_penjualan'));
   select coalesce(max(substring(kode from 3)::int), 0) + 1 into v_n
-  from public.pesanan_sales where kode ~ '^PS[0-9]+$';
+  from public.pesanan_penjualan where kode ~ '^PS[0-9]+$';
   v_kode := 'PS' || lpad(v_n::text, 5, '0');
 
-  insert into public.pesanan_sales
-    (kode, sales_id, sales_nama, outlet, daerah, tanggal, status, catatan, diskon, kode_kunjungan)
+  insert into public.pesanan_penjualan
+    (kode, kode_salesman, kode_pelanggan, tanggal, status, catatan, diskon, kode_kunjungan)
   values
-    (v_kode, auth.uid(), v_nama, trim(p_outlet), coalesce(p_daerah, ''), now(), 'Baru',
-     coalesce(trim(p_catatan), ''), coalesce(p_diskon, 0), p_kode_kunjungan);
+    (v_kode, v_sales, v_plg, now(), 'Baru', coalesce(trim(p_catatan), ''), coalesce(p_diskon, 0), p_kode_kunjungan);
 
   for i in 0 .. jsonb_array_length(p_items) - 1 loop
     v_it     := p_items -> i;
@@ -1149,23 +1721,358 @@ begin
       raise exception 'Harga % belum diisi.', b.nama;
     end if;
 
-    insert into public.pesanan_sales_item
-      (kode_pesanan, urutan, kode_barang, nama_barang, satuan, qty, harga, diskon, isi, satuan_dasar)
+    insert into public.pesanan_penjualan_item
+      (kode_pesanan, urutan, kode_barang, satuan, isi, qty, harga, diskon)
     values
-      (v_kode, i, b.kode, b.nama, v_satuan, v_qty, v_harga, v_diskon, v_isi, b.satuan);
+      (v_kode, i, b.kode, v_satuan, v_isi, v_qty, v_harga, v_diskon);
   end loop;
 
   return v_kode;
 end $$;
 
-revoke all on function public.check_in_kunjungan(text, text, double precision, double precision, text, text) from public;
+revoke all on function public.check_in_kunjungan(text, text, double precision, double precision, text, text, text, text) from public;
 revoke all on function public.check_out_kunjungan(text, double precision, double precision, text) from public;
 revoke all on function public.tambah_aktivitas_kunjungan(text, text) from public;
-revoke all on function public.simpan_pesanan_sales(text, text, text, text, jsonb, numeric) from public;
-grant execute on function public.check_in_kunjungan(text, text, double precision, double precision, text, text) to authenticated;
+revoke all on function public.simpan_pesanan_penjualan(text, text, text, jsonb, numeric, text) from public;
+grant execute on function public.check_in_kunjungan(text, text, double precision, double precision, text, text, text, text) to authenticated;
 grant execute on function public.check_out_kunjungan(text, double precision, double precision, text) to authenticated;
+
+-- Owner/Admin membantu check-out kunjungan yang masih berjalan, tanpa syarat
+-- jarak ke outlet (mis. sales lupa check-out dan sudah jauh). Lokasi keluar
+-- dikosongkan dan kunjungan diberi catatan siapa yang membantu.
+create or replace function public.bantu_check_out_kunjungan(
+  p_kode   text,
+  p_alasan text default ''
+) returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_nama text;
+  v_teks text;
+begin
+  if coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
+    raise exception 'Hanya Owner atau Admin yang boleh membantu check-out.';
+  end if;
+  select nama into v_nama from public.pengguna where id = auth.uid();
+  v_teks := 'Dibantu check-out oleh ' || coalesce(nullif(v_nama, ''), 'Admin')
+            || case when trim(coalesce(p_alasan, '')) = '' then '' else ': ' || trim(p_alasan) end;
+  update public.kunjungan
+  set check_out = now(),
+      catatan = case when catatan = '' then v_teks else catatan || E'\n' || v_teks end
+  where kode = p_kode and check_out is null;
+  if not found then
+    raise exception 'Kunjungan % tidak ditemukan atau sudah check-out.', p_kode;
+  end if;
+end $$;
+
+revoke all on function public.bantu_check_out_kunjungan(text, text) from public;
+grant execute on function public.bantu_check_out_kunjungan(text, text) to authenticated;
 grant execute on function public.tambah_aktivitas_kunjungan(text, text) to authenticated;
-grant execute on function public.simpan_pesanan_sales(text, text, text, text, jsonb, numeric) to authenticated;
+grant execute on function public.simpan_pesanan_penjualan(text, text, text, jsonb, numeric, text) to authenticated;
+
+-- ============================================================================
+-- 8. retur.sql: Retur penjualan & pembelian, fungsi simpan/hapus retur
+-- ============================================================================
+
+-- Retur PENJUALAN (barang dikembalikan pelanggan) dan retur PEMBELIAN (barang
+-- dikembalikan ke supplier), masing-masing di tabel sendiri. Jalankan SETELAH
+-- transaksi.sql dan pengguna.sql (memakai tabel penjualan/pembelian dan fungsi
+-- peran_saya()). Aman dijalankan ulang.
+--
+--   retur_penjualan       : header retur penjualan (RJ00001), merujuk satu faktur penjualan
+--   retur_penjualan_item  : baris faktur penjualan yang diretur (qty & nilai per satuan)
+--   retur_pembelian       : header retur pembelian (RB00001), merujuk satu faktur pembelian
+--   retur_pembelian_item  : baris faktur pembelian yang diretur
+--
+-- Nilai retur mengurangi total faktur asal (dan piutang/hutang serta laba kotornya).
+-- Retur penjualan: barang bisa masuk stok lagi (ke_stok = true) atau tidak (rusak).
+-- Retur pembelian: stok selalu berkurang.
+-- Barang yang diretur cukup dirujuk ke baris faktur asal (FOREIGN KEY ke
+-- penjualan_item / pembelian_item); kode, nama, satuan, isi, dan HPP barang
+-- diambil dari baris itu lewat JOIN.
+--
+-- Hak akses: hanya Owner & Admin. Retur dibuat / dihapus lewat fungsi
+-- simpan_retur dan hapus_retur supaya stok, nomor retur, dan nilai selalu konsisten.
+
+create table if not exists public.retur_penjualan (
+  kode           varchar(10) primary key,              -- RJ00001
+  kode_penjualan varchar(10) not null references public.penjualan (kode) on delete restrict on update cascade,
+  tanggal        date not null,
+  ke_stok        boolean not null default true,        -- barang masuk stok lagi?
+  catatan        text not null default '',             -- alasan retur
+  dibuat_oleh    uuid default auth.uid() references auth.users (id) on delete set null,
+  dibuat_pada    timestamptz not null default now()
+);
+
+create index if not exists retur_penjualan_faktur_idx on public.retur_penjualan (kode_penjualan);
+
+create table if not exists public.retur_penjualan_item (
+  id                bigint generated always as identity primary key,
+  kode_retur        varchar(10) not null references public.retur_penjualan (kode) on delete cascade on update cascade,
+  id_penjualan_item bigint not null references public.penjualan_item (id) on delete restrict,
+  qty               integer not null check (qty > 0),  -- dalam satuan faktur (mis. Dus)
+  harga             numeric(14, 2) not null            -- nilai per satuan setelah diskon barang & diskon faktur
+);
+
+create index if not exists retur_penjualan_item_kode_idx on public.retur_penjualan_item (kode_retur);
+create index if not exists retur_penjualan_item_baris_idx on public.retur_penjualan_item (id_penjualan_item);
+
+create table if not exists public.retur_pembelian (
+  kode           varchar(10) primary key,              -- RB00001
+  kode_pembelian varchar(10) not null references public.pembelian (kode) on delete restrict on update cascade,
+  tanggal        date not null,
+  catatan        text not null default '',             -- alasan retur
+  dibuat_oleh    uuid default auth.uid() references auth.users (id) on delete set null,
+  dibuat_pada    timestamptz not null default now()
+);
+
+create index if not exists retur_pembelian_faktur_idx on public.retur_pembelian (kode_pembelian);
+
+create table if not exists public.retur_pembelian_item (
+  id                bigint generated always as identity primary key,
+  kode_retur        varchar(10) not null references public.retur_pembelian (kode) on delete cascade on update cascade,
+  id_pembelian_item bigint not null references public.pembelian_item (id) on delete restrict,
+  qty               integer not null check (qty > 0),  -- dalam satuan faktur (mis. Dus)
+  harga             numeric(14, 2) not null            -- nilai per satuan setelah diskon barang & diskon faktur
+);
+
+create index if not exists retur_pembelian_item_kode_idx on public.retur_pembelian_item (kode_retur);
+create index if not exists retur_pembelian_item_baris_idx on public.retur_pembelian_item (id_pembelian_item);
+
+-- ----------------------------------------------------------- simpan_retur
+-- p_kode_transaksi: nomor faktur penjualan (PJ..) atau pembelian (PB..).
+-- p_items: [{"urutan": 0, "qty": 2}, ...]  (urutan = baris barang di faktur asal,
+--          qty dalam satuan faktur). Nilai per satuan dihitung di sini dari faktur:
+--          harga setelah diskon barang, lalu dikurangi bagian diskon faktur.
+-- p_ke_stok hanya untuk retur penjualan (retur pembelian selalu mengurangi stok).
+-- Mengembalikan nomor retur yang dibuat (RJ.. / RB..).
+create or replace function public.simpan_retur(
+  p_kode_transaksi text,
+  p_tanggal        date,
+  p_items          jsonb,
+  p_ke_stok        boolean default true,
+  p_catatan        text default ''
+) returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_jual    boolean;
+  v_tanggal date;
+  v_diskon  numeric;
+  v_kode    text;
+  v_n       integer;
+  v_it      jsonb;
+  v_qty     integer;
+  v_baris   integer;
+  v_sudah   integer;
+  v_sub     numeric;
+  v_faktor  numeric;
+  v_nilai   numeric;
+  v_dasar   integer;
+  v_stok    integer;
+  v_ke_stok boolean;
+  v_nama    text;
+  ti        record;
+  b         public.barang;
+begin
+  if coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
+    raise exception 'Hanya Owner atau Admin yang boleh mencatat retur.';
+  end if;
+  if p_items is null or jsonb_array_length(p_items) = 0 then
+    raise exception 'Pilih minimal satu barang yang diretur.';
+  end if;
+  select tanggal, diskon into v_tanggal, v_diskon from public.penjualan where kode = p_kode_transaksi for update;
+  if found then
+    v_jual := true;
+    select coalesce(sum(qty * harga * (1 - diskon / 100)), 0) into v_sub
+    from public.penjualan_item where kode_penjualan = p_kode_transaksi;
+  else
+    select tanggal, diskon into v_tanggal, v_diskon from public.pembelian where kode = p_kode_transaksi for update;
+    if not found then
+      raise exception 'Faktur % tidak ditemukan', p_kode_transaksi;
+    end if;
+    v_jual := false;
+    select coalesce(sum(qty * harga * (1 - diskon / 100)), 0) into v_sub
+    from public.pembelian_item where kode_pembelian = p_kode_transaksi;
+  end if;
+  if p_tanggal < v_tanggal then
+    raise exception 'Tanggal retur tidak boleh sebelum tanggal faktur (%).', to_char(v_tanggal, 'DD/MM/YYYY');
+  end if;
+  v_ke_stok := case when v_jual then coalesce(p_ke_stok, true) else true end;
+  -- Bagian diskon faktur yang ditanggung tiap rupiah subtotal barang.
+  v_faktor := case when v_sub > 0 then greatest(0, v_sub - v_diskon) / v_sub else 0 end;
+
+  perform pg_advisory_xact_lock(hashtext(case when v_jual then 'nomor_retur_penjualan' else 'nomor_retur_pembelian' end));
+  if v_jual then
+    select coalesce(max(substring(kode from 3)::int), 0) + 1 into v_n
+    from public.retur_penjualan where kode ~ '^RJ[0-9]+$';
+    v_kode := 'RJ' || lpad(v_n::text, 5, '0');
+    insert into public.retur_penjualan (kode, kode_penjualan, tanggal, ke_stok, catatan)
+    values (v_kode, p_kode_transaksi, p_tanggal, v_ke_stok, coalesce(p_catatan, ''));
+  else
+    select coalesce(max(substring(kode from 3)::int), 0) + 1 into v_n
+    from public.retur_pembelian where kode ~ '^RB[0-9]+$';
+    v_kode := 'RB' || lpad(v_n::text, 5, '0');
+    insert into public.retur_pembelian (kode, kode_pembelian, tanggal, catatan)
+    values (v_kode, p_kode_transaksi, p_tanggal, coalesce(p_catatan, ''));
+  end if;
+
+  for i in 0 .. jsonb_array_length(p_items) - 1 loop
+    v_it  := p_items -> i;
+    v_qty := (v_it->>'qty')::int;
+    if v_qty is null or v_qty <= 0 then
+      raise exception 'Jumlah retur harus lebih dari 0.';
+    end if;
+    -- urutan = posisi baris di faktur (urut kolom urutan, lalu id), sama seperti di aplikasi.
+    v_baris := (v_it->>'urutan')::int;
+    if v_baris is null or v_baris < 0 then
+      raise exception 'Barang retur tidak ada di faktur %.', p_kode_transaksi;
+    end if;
+    if v_jual then
+      select id, kode_barang, satuan, isi, qty, harga, diskon into ti from public.penjualan_item
+      where kode_penjualan = p_kode_transaksi order by urutan, id offset v_baris limit 1;
+    else
+      select id, kode_barang, satuan, isi, qty, harga, diskon into ti from public.pembelian_item
+      where kode_pembelian = p_kode_transaksi order by urutan, id offset v_baris limit 1;
+    end if;
+    if not found then
+      raise exception 'Barang retur tidak ada di faktur %.', p_kode_transaksi;
+    end if;
+    -- Tidak boleh melebihi qty di faktur dikurangi yang sudah diretur sebelumnya.
+    if v_jual then
+      select coalesce(sum(qty), 0) into v_sudah from public.retur_penjualan_item where id_penjualan_item = ti.id;
+    else
+      select coalesce(sum(qty), 0) into v_sudah from public.retur_pembelian_item where id_pembelian_item = ti.id;
+    end if;
+    if v_sudah + v_qty > ti.qty then
+      select nama into v_nama from public.barang where kode = ti.kode_barang;
+      raise exception 'Retur % melebihi jumlah di faktur (sisa % %).', v_nama, ti.qty - v_sudah, ti.satuan;
+    end if;
+
+    v_nilai := round(ti.harga * (1 - ti.diskon / 100) * v_faktor, 2);
+    v_dasar := v_qty * ti.isi;
+
+    if v_jual then
+      insert into public.retur_penjualan_item (kode_retur, id_penjualan_item, qty, harga)
+      values (v_kode, ti.id, v_qty, v_nilai);
+      if v_ke_stok then
+        update public.barang set stok = stok + v_dasar where kode = ti.kode_barang returning stok into v_stok;
+        if found then
+          insert into public.mutasi_stok (tanggal, kode_barang, perubahan, stok_akhir, keterangan)
+          values (p_tanggal, ti.kode_barang, v_dasar, v_stok, 'Retur ' || v_kode || ' (' || p_kode_transaksi || ')');
+        end if;
+      end if;
+    else
+      insert into public.retur_pembelian_item (kode_retur, id_pembelian_item, qty, harga)
+      values (v_kode, ti.id, v_qty, v_nilai);
+      select * into b from public.barang where kode = ti.kode_barang for update;
+      if found then
+        if b.stok < v_dasar then
+          raise exception 'Stok % tidak cukup untuk diretur (tersedia % %).', b.nama, b.stok, b.satuan;
+        end if;
+        update public.barang set stok = stok - v_dasar where kode = b.kode returning stok into v_stok;
+        insert into public.mutasi_stok (tanggal, kode_barang, perubahan, stok_akhir, keterangan)
+        values (p_tanggal, b.kode, -v_dasar, v_stok, 'Retur ' || v_kode || ' (' || p_kode_transaksi || ')');
+      end if;
+    end if;
+  end loop;
+
+  return v_kode;
+end $$;
+
+-- ------------------------------------------------------------ hapus_retur
+-- Menghapus retur (RJ.. atau RB..) dan mengembalikan stok seperti sebelum retur.
+create or replace function public.hapus_retur(p_kode text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_jual    boolean;
+  v_ke_stok boolean;
+  it        record;
+  v_ubah    integer;
+  v_stok    integer;
+begin
+  if coalesce(public.peran_saya(), '') not in ('Owner', 'Admin') then
+    raise exception 'Hanya Owner atau Admin yang boleh menghapus retur.';
+  end if;
+  select ke_stok into v_ke_stok from public.retur_penjualan where kode = p_kode for update;
+  if found then
+    v_jual := true;
+  else
+    perform 1 from public.retur_pembelian where kode = p_kode for update;
+    if not found then
+      raise exception 'Retur % tidak ditemukan', p_kode;
+    end if;
+    v_jual := false;
+    v_ke_stok := true;
+  end if;
+
+  if v_ke_stok then
+    for it in
+      select ri.qty, ti.isi, ti.kode_barang
+      from public.retur_penjualan_item ri join public.penjualan_item ti on ti.id = ri.id_penjualan_item
+      where v_jual and ri.kode_retur = p_kode
+      union all
+      select ri.qty, ti.isi, ti.kode_barang
+      from public.retur_pembelian_item ri join public.pembelian_item ti on ti.id = ri.id_pembelian_item
+      where not v_jual and ri.kode_retur = p_kode
+    loop
+      -- Batal retur penjualan: barang keluar lagi; batal retur pembelian: barang masuk lagi.
+      v_ubah := case when v_jual then -it.qty * it.isi else it.qty * it.isi end;
+      update public.barang set stok = greatest(0, stok + v_ubah)
+      where kode = it.kode_barang returning stok into v_stok;
+      if found then
+        insert into public.mutasi_stok (kode_barang, perubahan, stok_akhir, keterangan)
+        values (it.kode_barang, v_ubah, v_stok, 'Batal ' || p_kode);
+      end if;
+    end loop;
+  end if;
+
+  if v_jual then
+    delete from public.retur_penjualan where kode = p_kode;
+  else
+    delete from public.retur_pembelian where kode = p_kode;
+  end if;
+end $$;
+
+-- ------------------------------------------------------- Hak akses tabel
+alter table public.retur_penjualan enable row level security;
+alter table public.retur_penjualan_item enable row level security;
+alter table public.retur_pembelian enable row level security;
+alter table public.retur_pembelian_item enable row level security;
+
+drop policy if exists "retur_penjualan_baca" on public.retur_penjualan;
+create policy "retur_penjualan_baca" on public.retur_penjualan
+  for select to authenticated using (public.peran_saya() is not null);
+drop policy if exists "retur_penjualan_item_baca" on public.retur_penjualan_item;
+create policy "retur_penjualan_item_baca" on public.retur_penjualan_item
+  for select to authenticated using (public.peran_saya() is not null);
+drop policy if exists "retur_pembelian_baca" on public.retur_pembelian;
+create policy "retur_pembelian_baca" on public.retur_pembelian
+  for select to authenticated using (public.peran_saya() is not null);
+drop policy if exists "retur_pembelian_item_baca" on public.retur_pembelian_item;
+create policy "retur_pembelian_item_baca" on public.retur_pembelian_item
+  for select to authenticated using (public.peran_saya() is not null);
+
+revoke insert, update, delete on public.retur_penjualan, public.retur_penjualan_item,
+  public.retur_pembelian, public.retur_pembelian_item from authenticated;
+grant select on public.retur_penjualan, public.retur_penjualan_item,
+  public.retur_pembelian, public.retur_pembelian_item to authenticated;
+
+revoke all on function public.simpan_retur(text, date, jsonb, boolean, text) from public;
+grant execute on function public.simpan_retur(text, date, jsonb, boolean, text) to authenticated;
+revoke all on function public.hapus_retur(text) from public;
+grant execute on function public.hapus_retur(text) to authenticated;
+
+-- Supaya API Supabase langsung mengenali tabel & fungsi retur.
+notify pgrst, 'reload schema';
 
 -- ============================================================================
 -- Cek hasil: pastikan ada minimal satu Owner yang aktif.

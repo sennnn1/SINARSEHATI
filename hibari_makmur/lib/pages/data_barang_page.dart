@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../auth/auth_service.dart';
 import '../data/app_state.dart';
 import '../models/models.dart';
 import '../theme.dart';
@@ -14,16 +16,23 @@ class DataBarangPage extends StatefulWidget {
 }
 
 class _DataBarangPageState extends State<DataBarangPage> {
+  static const semuaSupplier = 'Semua Supplier';
   String cari = '';
   String kategori = 'Semua Kategori';
+  String supplier = semuaSupplier;
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final q = cari.toLowerCase();
+    // Supplier tiap barang diambil dari riwayat pembelian / pesanan pembelian.
+    final supPerBarang = s.supplierPerBarang;
+    final daftarSupplier = [for (final k in s.supplier) k.nama]..sort();
+    if (supplier != semuaSupplier && !daftarSupplier.contains(supplier)) supplier = semuaSupplier;
     final data = s.barang
         .where((b) =>
             (kategori == 'Semua Kategori' || b.kategori == kategori) &&
+            (supplier == semuaSupplier || (supPerBarang[b.kode]?.contains(supplier) ?? false)) &&
             (q.isEmpty || b.nama.toLowerCase().contains(q) || b.kode.toLowerCase().contains(q)))
         .toList()
       ..sort((a, b) => a.kode.compareTo(b.kode));
@@ -55,6 +64,12 @@ class _DataBarangPageState extends State<DataBarangPage> {
                   items: const ['Semua Kategori', ...AppState.kategoriList],
                   onChanged: (v) => setState(() => kategori = v),
                 ),
+                FilterDropdown(
+                  width: 230,
+                  value: supplier,
+                  items: [semuaSupplier, ...daftarSupplier],
+                  onChanged: (v) => setState(() => supplier = v),
+                ),
               ]),
               const SizedBox(height: 12),
               if (s.memuatBarang) const LinearProgressIndicator(),
@@ -66,6 +81,9 @@ class _DataBarangPageState extends State<DataBarangPage> {
                   kol('Nama Barang'),
                   kol('Kategori'),
                   kol('Satuan'),
+                  kol('Isi Kotak', angka: true),
+                  kol('Isi Dus', angka: true),
+                  kol('Supplier'),
                   kol('Harga Beli', angka: true),
                   kol('Harga Jual', angka: true),
                   kol('Stok', angka: true),
@@ -80,10 +98,14 @@ class _DataBarangPageState extends State<DataBarangPage> {
                     sel(b.kode),
                     selPanjang(b.nama),
                     sel(b.kategori),
-                    sel([
-                      b.satuan,
-                      for (final st in b.satuanTersedia.skip(1)) b.keteranganIsi(st.nama),
-                    ].join(' · ')),
+                    sel(b.satuan),
+                    // Isi per Kotak / Dus dalam satuan dasar; '-' kalau tidak dijual per kotak/dus.
+                    sel(b.isiKotak > 1 ? '${b.isiKotak} ${b.satuan}' : '-'),
+                    sel(b.isiDus > 1 ? '${b.isiDus} ${b.satuan}' : '-'),
+                    selPanjang(
+                      (supPerBarang[b.kode]?.toList() ?? const ['-']).join(', '),
+                      lebar: 160,
+                    ),
                     sel(rupiah(b.hargaBeli)),
                     sel(rupiah(b.hargaJual)),
                     sel('${b.stok}', color: b.stok <= b.minStok ? AppColors.red : null),
@@ -140,9 +162,11 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
   late final minStok = TextEditingController(text: '${widget.barang?.minStok ?? 10}');
   late final isiKotak = TextEditingController(text: _isi(widget.barang?.isiKotak));
   late final isiDus = TextEditingController(text: _isi(widget.barang?.isiDus));
+  late final garansi = TextEditingController(text: '${widget.barang?.garansiBulan ?? 12}');
 
   static String _isi(int? n) => n == null || n <= 0 ? '' : '$n';
   late String kategori = widget.barang?.kategori ?? AppState.kategoriList.first;
+  late String? kodeSupplier = widget.barang?.kodeSupplier;
   late String satuan = widget.barang?.satuan ?? AppState.satuanList.first;
 
   bool get edit => widget.barang != null;
@@ -155,7 +179,7 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
 
   @override
   void dispose() {
-    for (final c in [kode, nama, beli, jual, stok, minStok, isiKotak, isiDus]) {
+    for (final c in [kode, nama, beli, jual, stok, minStok, isiKotak, isiDus, garansi]) {
       c.dispose();
     }
     super.dispose();
@@ -173,8 +197,12 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
           helperText: enabled ? 'mis. 1 $nama = 12 $satuan; kosongkan kalau tidak ada' : 'Sudah jadi satuan dasar',
           helperMaxLines: 2,
         ),
-        validator: (v) =>
-            (v ?? '').isNotEmpty && (int.tryParse(v!) ?? 0) == 1 ? 'Isi harus lebih dari 1' : null,
+        validator: (v) {
+          final n = int.tryParse(v ?? '') ?? 0;
+          if ((v ?? '').isNotEmpty && n == 1) return 'Isi harus lebih dari 1';
+          if (n > 32767) return 'Maksimal 32.767';  // kolom SMALLINT
+          return null;
+        },
       );
 
   @override
@@ -199,6 +227,7 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
           nama: nama.text.trim(),
           kategori: kategori,
           satuan: satuan,
+          kodeSupplier: kodeSupplier,
           // Barang lama: stok berubah lewat stokBaru di bawah supaya tercatat di kartu stok.
           stok: edit ? widget.barang!.stok : int.tryParse(stok.text) ?? 0,
           minStok: int.tryParse(minStok.text) ?? 0,
@@ -206,6 +235,9 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
           hargaJual: parseAngka(jual.text),
           isiKotak: int.tryParse(isiKotak.text) ?? 0,
           isiDus: int.tryParse(isiDus.text) ?? 0,
+          // HPP rata-rata dihitung sistem dari pembelian, tidak diisi manual.
+          hppRata: widget.barang?.hppRata ?? parseAngka(beli.text),
+          garansiBulan: int.tryParse(garansi.text) ?? 0,
         );
         s.simpanBarang(b, kodeLama: widget.barang?.kode, stokBaru: edit ? int.tryParse(stok.text) ?? 0 : null);
         Navigator.pop(context);
@@ -216,9 +248,12 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
         child: Column(
           children: [
             dua(
-              TextFormField(
+              KodeField(
                 controller: kode,
-                decoration: const InputDecoration(labelText: 'Kode Barang'),
+                maxLength: 20, // VARCHAR(20)
+                label: 'Kode Barang',
+                dataLama: edit,
+                bolehDisetujui: AuthScope.read(context).user?.role == 'Owner',
                 validator: (v) {
                   final e = _wajib(v);
                   if (e != null) return e;
@@ -229,8 +264,26 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
               ),
               TextFormField(
                 controller: nama,
+                inputFormatters: [LengthLimitingTextInputFormatter(150)],  // VARCHAR(150)
                 decoration: const InputDecoration(labelText: 'Nama Barang'),
                 validator: _wajib,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: DropdownButtonFormField<String?>(
+                initialValue: s.supplier.any((k) => k.kode == kodeSupplier) ? kodeSupplier : null,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Supplier Utama',
+                  helperText: 'Supplier tempat barang ini biasa dibeli',
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(value: null, child: Text('— Belum diatur —')),
+                  for (final k in [...s.supplier]..sort((a, b) => a.nama.compareTo(b.nama)))
+                    DropdownMenuItem<String?>(value: k.kode, child: Text('${k.nama} (${k.kode})')),
+                ],
+                onChanged: (v) => kodeSupplier = v,
               ),
             ),
             dua(
@@ -254,11 +307,17 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
               ),
             ),
             dua(
-              TextFormField(
-                controller: beli,
-                inputFormatters: hanyaAngka,
-                decoration: InputDecoration(labelText: 'Harga Beli per $satuan', prefixText: 'Rp '),
-                validator: _wajib,
+              // Harga beli tidak diisi di sini: tercatat otomatis dari pesanan
+              // pembelian / penerimaan barang (harga beli terakhir).
+              InputDecorator(
+                decoration: InputDecoration(
+                  labelText: 'Harga Beli per $satuan',
+                  helperText: 'Otomatis dari pembelian terakhir',
+                  filled: true,
+                  fillColor: AppColors.bg,
+                  suffixIcon: const Icon(Icons.lock_outline, size: 16),
+                ),
+                child: Text(parseAngka(beli.text) > 0 ? rupiah(parseAngka(beli.text)) : 'Belum ada pembelian'),
               ),
               TextFormField(
                 controller: jual,
@@ -267,7 +326,8 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
                 validator: (v) {
                   final e = _wajib(v);
                   if (e != null) return e;
-                  if (parseAngka(v!) < parseAngka(beli.text)) return 'Harga jual di bawah harga beli';
+                  final hBeli = parseAngka(beli.text);
+                  if (hBeli > 0 && parseAngka(v!) < hBeli) return 'Harga jual di bawah harga beli';
                   return null;
                 },
               ),
@@ -293,6 +353,27 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
             dua(
               _isiField(isiKotak, 'Kotak', enabled: satuan != 'Kotak'),
               _isiField(isiDus, 'Dus', enabled: satuan != 'Dus'),
+            ),
+            dua(
+              TextFormField(
+                controller: garansi,
+                inputFormatters: hanyaAngka,
+                decoration: const InputDecoration(
+                  labelText: 'Masa Garansi',
+                  suffixText: 'bulan',
+                  helperText: 'Dihitung dari tanggal penjualan; 0 = tanpa garansi',
+                  helperMaxLines: 2,
+                ),
+                validator: (v) => (int.tryParse(v ?? '') ?? 0) > 120 ? 'Maksimal 120 bulan' : null,
+              ),
+              InputDecorator(
+                decoration: const InputDecoration(
+                  labelText: 'HPP Rata-rata',
+                  helperText: 'Dihitung otomatis dari pembelian (rata-rata tertimbang)',
+                  helperMaxLines: 2,
+                ),
+                child: Text(edit ? '${rupiah(widget.barang!.hpp)} per ${widget.barang!.satuan}' : 'Dihitung setelah pembelian pertama'),
+              ),
             ),
           ],
         ),

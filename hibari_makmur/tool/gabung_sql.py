@@ -6,18 +6,20 @@ Jalankan ulang setiap kali salah satu file di bawah berubah:
 
 Tidak termasuk schema.sql + seed_barang.sql (tabel barang & 1.597 barang, cukup sekali di awal)
 dan sales_contoh.sql (data contoh, opsional).
+Database lama (sebelum revisi tipe data & FOREIGN KEY): jalankan dulu perbaikan_skema.sql.
 """
 
 from pathlib import Path
 
 URUTAN = [
     ('pelanggan.sql', 'Tabel pelanggan & hak akses'),
-    ('transaksi.sql', 'Transaksi, item, kartu stok, fungsi simpan/hapus transaksi, peran_saya()'),
+    ('supplier.sql', 'Tabel supplier, peran_saya()'),
+    ('transaksi.sql', 'Transaksi, item, kartu stok, fungsi simpan/hapus transaksi'),
     ('pengguna.sql', 'Pengguna (role & status akun), hak akses barang & hapus pelanggan'),
     ('satuan_barang_ringkas.sql', 'Satuan Bh/Lusin/Pasang dan isi Kotak/Dus dari price list'),
-    ('supplier.sql', 'Tabel supplier'),
     ('pengaturan.sql', 'Profil toko & pengaturan faktur'),
     ('sales.sql', 'Kunjungan & pesanan sales, fungsi check-in/out dan simpan pesanan'),
+    ('retur.sql', 'Retur penjualan & pembelian, fungsi simpan/hapus retur'),
 ]
 
 
@@ -29,6 +31,7 @@ def main():
         '-- Cara pakai: salin SELURUH isi file ini -> SQL Editor Supabase -> Run.',
         '-- Aman dijalankan ulang. Hasil yang tampil di akhir adalah daftar pengguna.',
         '-- Belum termasuk: schema.sql + seed_barang.sql (sekali di awal) dan sales_contoh.sql (opsional).',
+        '-- Database lama (sebelum revisi tipe data & FOREIGN KEY): jalankan perbaikan_skema.sql DULU.',
         '',
     ]
     for i, (nama, ket) in enumerate(URUTAN, 1):

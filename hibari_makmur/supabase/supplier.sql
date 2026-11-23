@@ -1,20 +1,49 @@
--- Data supplier (dipakai di Pembelian). Jalankan SETELAH transaksi.sql dan
--- pengguna.sql (memakai fungsi peran_saya()). Aman dijalankan ulang.
+-- Data supplier (dipakai di Pembelian). Jalankan SETELAH pelanggan.sql dan
+-- SEBELUM transaksi.sql (transaksi.kode_supplier merujuk tabel ini).
+-- Aman dijalankan ulang.
 --
 -- Hak akses: semua akun aktif boleh membaca; hanya Owner & Admin yang boleh
 -- menambah, mengubah, atau menghapus.
 
+-- ------------------------------------------------------------ peran_saya
+-- Role pengguna yang login (Owner/Admin/Sales); null kalau akun belum aktif.
+-- plpgsql supaya boleh dibuat sebelum tabel pengguna (pengguna.sql) ada.
+create or replace function public.peran_saya()
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v text;
+begin
+  select role into v from public.pengguna where id = auth.uid() and aktif;
+  return v;
+end $$;
+
+revoke all on function public.peran_saya() from public;
+grant execute on function public.peran_saya() to authenticated;
+
 create table if not exists public.supplier (
-  kode        text primary key,           -- mis. SUP001 (dibuat otomatis oleh aplikasi)
-  nama        text not null,
-  telepon     text not null default '',
+  kode        varchar(10) primary key,           -- mis. SUP001 (dibuat otomatis oleh aplikasi)
+  nama        varchar(100) not null,
+  telepon     varchar(20) not null default '',
   alamat      text not null default '',
-  daerah      text not null default '',     -- kota / kabupaten, mis. Medan
+  daerah      varchar(50) not null default '',   -- kota / kabupaten, mis. Medan
   dibuat_pada timestamptz not null default now(),
   diubah_pada timestamptz not null default now()
 );
 
+-- Termin pembayaran bawaan (hari): 0 = Kontan, 30 / 60 = Kredit.
+alter table public.supplier add column if not exists termin smallint not null default 0 check (termin >= 0);
+
 create index if not exists supplier_nama_idx on public.supplier (nama);
+
+-- Supplier utama tiap barang (tempat barang biasa dibeli). Diatur di Data Barang.
+alter table public.barang add column if not exists kode_supplier varchar(10)
+  references public.supplier (kode) on update cascade on delete set null;
+create index if not exists barang_supplier_idx on public.barang (kode_supplier);
 
 create or replace function public.set_diubah_pada()
 returns trigger language plpgsql as $$

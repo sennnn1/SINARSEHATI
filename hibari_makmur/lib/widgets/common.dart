@@ -171,12 +171,12 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = switch (status) {
-      'Lunas' || 'Aman' || 'Aktif' || 'Selesai' || 'Diproses' => (const Color(0xFFD9F5E3), const Color(0xFF167A43)),
-      'Baru' || 'Berlangsung' => (const Color(0xFFDBEAFE), const Color(0xFF1D4ED8)),
+      'Lunas' || 'Aman' || 'Aktif' || 'Selesai' || 'Diproses' || 'Diterima' => (const Color(0xFFD9F5E3), const Color(0xFF167A43)),
+      'Baru' || 'Berlangsung' || 'Dipesan' => (const Color(0xFFDBEAFE), const Color(0xFF1D4ED8)),
       'Perlu Dicek' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
       'Piutang' || 'Hutang' => (const Color(0xFFFFF0B8), const Color(0xFF8A6100)),
       'Menipis' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
-      'Habis' || 'Dibatalkan' => (const Color(0xFFFDE2E2), const Color(0xFFB91C1C)),
+      'Habis' || 'Dibatalkan' || 'Nonaktif' => (const Color(0xFFFDE2E2), const Color(0xFFB91C1C)),
       _ => (const Color(0xFFE5E7EB), const Color(0xFF4B5563)),
     };
     return Container(
@@ -331,6 +331,10 @@ DataCell selPanjang(String text, {double lebar = 340, int maxBaris = 2}) => Data
 
 /// Tabel sederhana dengan scroll horizontal dan paginasi opsional.
 class SimpleTable extends StatefulWidget {
+  /// Urut A-Z / Z-A dengan klik judul kolom. Dimatikan atas permintaan
+  /// revisi; ubah ke true untuk menyalakan lagi.
+  static bool bisaDiurutkan = false;
+
   SimpleTable({
     super.key,
     required this.columns,
@@ -363,9 +367,79 @@ class SimpleTable extends StatefulWidget {
   State<SimpleTable> createState() => _SimpleTableState();
 }
 
+/// Kolom yang tidak diurutkan saat judulnya diklik.
+const _kolomTanpaUrut = {'No', 'Aksi', ''};
+
+/// Teks yang tampil di sebuah sel, untuk mengurutkan tabel. Mengenali sel dari
+/// [sel], [selPanjang], badge status, dan sel lain yang isinya teks biasa.
+String? teksSel(Widget w) {
+  if (w is Text) return w.data ?? w.textSpan?.toPlainText();
+  if (w is Tooltip) return w.message ?? teksSel(w.child ?? const SizedBox());
+  if (w is StatusBadge) return w.status;
+  if (w is SizedBox && w.child != null) return teksSel(w.child!);
+  if (w is Padding && w.child != null) return teksSel(w.child!);
+  if (w is Align && w.child != null) return teksSel(w.child!);
+  if (w is Center && w.child != null) return teksSel(w.child!);
+  if (w is Row) {
+    final t = [for (final c in w.children) teksSel(c)].whereType<String>();
+    return t.isEmpty ? null : t.join(' ');
+  }
+  if (w is Column) {
+    final t = [for (final c in w.children) teksSel(c)].whereType<String>();
+    return t.isEmpty ? null : t.join(' ');
+  }
+  return null;
+}
+
+final _polaTanggal = RegExp(r'^(\d{2})-(\d{2})-(\d{4})');
+final _polaAngka = RegExp(r'^-?(Rp\s?)?-?[\d.]+(,\d+)?\s*%?$');
+
+/// Membandingkan dua isi sel: tanggal dd-MM-yyyy, angka/rupiah, lalu teks
+/// (A-Z tanpa membedakan huruf besar, angka di dalam kode dibandingkan wajar).
+int bandingkanSel(String a, String b) {
+  final ta = _polaTanggal.firstMatch(a), tb = _polaTanggal.firstMatch(b);
+  if (ta != null && tb != null) {
+    String k(RegExpMatch m) => '${m[3]}${m[2]}${m[1]}';
+    final c = k(ta).compareTo(k(tb));
+    return c != 0 ? c : a.compareTo(b);
+  }
+  if (_polaAngka.hasMatch(a.trim()) && _polaAngka.hasMatch(b.trim())) {
+    double n(String s) {
+      final neg = s.contains('-');
+      final v = parseAngkaSel(s);
+      return neg ? -v : v;
+    }
+    return n(a).compareTo(n(b));
+  }
+  return _alami(a.toLowerCase(), b.toLowerCase());
+}
+
+double parseAngkaSel(String s) =>
+    double.tryParse(s.replaceAll(RegExp(r'[^0-9,]'), '').replaceAll(',', '.')) ?? 0;
+
+/// "PJ00009" < "PJ00010", "Barang 2" < "Barang 10".
+int _alami(String a, String b) {
+  final re = RegExp(r'\d+|\D+');
+  final pa = re.allMatches(a).map((m) => m[0]!).toList();
+  final pb = re.allMatches(b).map((m) => m[0]!).toList();
+  for (var i = 0; i < min(pa.length, pb.length); i++) {
+    final x = pa[i], y = pb[i];
+    final nx = int.tryParse(x), ny = int.tryParse(y);
+    final c = nx != null && ny != null ? nx.compareTo(ny) : x.compareTo(y);
+    if (c != 0) return c;
+  }
+  return pa.length.compareTo(pb.length);
+}
+
+String _labelKolom(DataColumn c) => teksSel(c.label) ?? '';
+
 class _SimpleTableState extends State<SimpleTable> {
   int page = 0;
   final _geser = ScrollController();
+
+  /// Kolom yang sedang dipakai mengurutkan (null = urutan asli dari halaman).
+  int? _kolomUrut;
+  bool _naik = true;
 
   @override
   void dispose() {
@@ -381,7 +455,62 @@ class _SimpleTableState extends State<SimpleTable> {
     final p = min(page, pages - 1);
     final dari = paged ? p * widget.perPage : 0;
     final sampai = paged ? min(total, dari + widget.perPage) : total;
-    final rows = [for (var i = dari; i < sampai; i++) widget.baris(i)];
+
+    final ku = _kolomUrut;
+    final List<DataRow> rows;
+    if (ku == null || ku >= widget.columns.length) {
+      rows = [for (var i = dari; i < sampai; i++) widget.baris(i)];
+    } else {
+      // Diurutkan: semua baris perlu dibuat dulu supaya urutannya benar di
+      // semua halaman.
+      final semua = [for (var i = 0; i < total; i++) widget.baris(i)];
+      String isi(DataRow r) => ku < r.cells.length ? (teksSel(r.cells[ku].child) ?? '') : '';
+      final kunci = {for (final r in semua) r: isi(r)};
+      semua.sort((a, b) {
+        final c = bandingkanSel(kunci[a]!, kunci[b]!);
+        return _naik ? c : -c;
+      });
+      final noDi = widget.columns.indexWhere((c) => _labelKolom(c) == 'No');
+      rows = [
+        for (var i = dari; i < sampai; i++)
+          noDi < 0 || noDi >= semua[i].cells.length
+              ? semua[i]
+              : DataRow(
+                  key: semua[i].key,
+                  selected: semua[i].selected,
+                  onSelectChanged: semua[i].onSelectChanged,
+                  color: semua[i].color,
+                  cells: [
+                    for (final (j, c) in semua[i].cells.indexed) j == noDi ? DataCell(Text('${i + 1}')) : c,
+                  ],
+                ),
+      ];
+    }
+
+    final kolom = [
+      for (final (i, c) in widget.columns.indexed)
+        !SimpleTable.bisaDiurutkan || _kolomTanpaUrut.contains(_labelKolom(c))
+            ? c
+            : DataColumn(
+                label: c.label,
+                numeric: c.numeric,
+                tooltip: 'Klik untuk mengurutkan A-Z / Z-A',
+                onSort: (_, _) => setState(() {
+                  if (_kolomUrut == i) {
+                    // Klik ketiga kembali ke urutan asli.
+                    if (!_naik) {
+                      _kolomUrut = null;
+                    } else {
+                      _naik = false;
+                    }
+                  } else {
+                    _kolomUrut = i;
+                    _naik = true;
+                  }
+                  page = 0;
+                }),
+              ),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -404,7 +533,14 @@ class _SimpleTableState extends State<SimpleTable> {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: const Color(0xFFEDF0EE)),
                   ),
-                  child: DataTable(columns: widget.columns, rows: rows),
+                  child: DataTable(
+                    columns: kolom,
+                    rows: rows,
+                    // Baris yang bisa diklik (onSelectChanged) tanpa kotak centang.
+                    showCheckboxColumn: false,
+                    sortColumnIndex: _kolomUrut,
+                    sortAscending: _naik,
+                  ),
                 ),
               ),
             ),
@@ -529,21 +665,34 @@ class FilterDropdown extends StatelessWidget {
 
 /// Pemilih rentang tanggal dengan tombol preset.
 class RentangTanggalBar extends StatelessWidget {
-  const RentangTanggalBar({super.key, required this.value, required this.onChanged});
+  const RentangTanggalBar({super.key, required this.value, required this.onChanged, this.presets});
 
   final DateTimeRange value;
   final ValueChanged<DateTimeRange> onChanged;
 
+  /// Tombol pintas rentang; null = Bulan Ini, Bulan Lalu, 3 Bulan, Tahun Ini.
+  final Map<String, DateTimeRange>? presets;
+
+  /// Pintas pendek untuk data harian (mis. kunjungan sales).
+  static Map<String, DateTimeRange> presetMingguan() {
+    final hariIni = DateUtils.dateOnly(DateTime.now());
+    return {
+      'Hari Ini': DateTimeRange(start: hariIni, end: hariIni),
+      '1 Minggu': DateTimeRange(start: hariIni.subtract(const Duration(days: 6)), end: hariIni),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final presets = <String, DateTimeRange>{
-      'Bulan Ini': rentangBulan(now.year, now.month),
-      'Bulan Lalu': rentangBulan(now.year, now.month - 1),
-      '3 Bulan': DateTimeRange(
-          start: DateTime(now.year, now.month - 2, 1), end: DateTime(now.year, now.month + 1, 0)),
-      'Tahun Ini': rentangTahun(now.year),
-    };
+    final presets = this.presets ??
+        <String, DateTimeRange>{
+          'Bulan Ini': rentangBulan(now.year, now.month),
+          'Bulan Lalu': rentangBulan(now.year, now.month - 1),
+          '3 Bulan': DateTimeRange(
+              start: DateTime(now.year, now.month - 2, 1), end: DateTime(now.year, now.month + 1, 0)),
+          'Tahun Ini': rentangTahun(now.year),
+        };
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -656,10 +805,16 @@ class FormDialog extends StatelessWidget {
     this.menyimpan = false,
     this.labelSimpan = 'Simpan',
     this.ikonSimpan = Icons.save_outlined,
+    this.onSimpanSaja,
+    this.labelSimpanSaja = 'Simpan',
   });
 
   final String labelSimpan;
   final IconData ikonSimpan;
+
+  /// Tombol kedua (opsional), mis. "Simpan" tanpa cetak di samping "Simpan & Cetak".
+  final VoidCallback? onSimpanSaja;
+  final String labelSimpanSaja;
 
   final String title;
   final Widget child;
@@ -720,6 +875,16 @@ class FormDialog extends StatelessWidget {
                   TextButton(
                       onPressed: menyimpan ? null : () => Navigator.pop(context), child: const Text('Batal')),
                   const SizedBox(width: 8),
+                  if (onSimpanSaja != null) ...[
+                    Flexible(
+                      child: OutlinedButton.icon(
+                        onPressed: menyimpan ? null : onSimpanSaja,
+                        icon: const Icon(Icons.save_outlined, size: 18),
+                        label: Text(labelSimpanSaja, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Flexible(
                     child: FilledButton.icon(
                       onPressed: menyimpan ? null : onSave,
@@ -886,6 +1051,81 @@ class _SaranFieldState extends State<SaranField> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Field kode (primary key). Kode baru dibuat otomatis berurutan dan tidak
+/// diketik. Kode data yang sudah tersimpan dikunci; hanya Owner yang bisa
+/// membukanya setelah menyetujui peringatan, karena kode dipakai sebagai
+/// rujukan di transaksi dan laporan.
+class KodeField extends StatefulWidget {
+  const KodeField({
+    super.key,
+    required this.controller,
+    required this.label,
+    required this.dataLama,
+    required this.bolehDisetujui,
+    this.validator,
+    this.maxLength,
+  });
+
+  final TextEditingController controller;
+  final String label;
+
+  /// true kalau sedang mengubah data yang sudah tersimpan.
+  final bool dataLama;
+
+  /// true kalau pengguna ini (Owner) boleh menyetujui perubahan kode.
+  final bool bolehDisetujui;
+  final FormFieldValidator<String>? validator;
+  final int? maxLength;
+
+  @override
+  State<KodeField> createState() => _KodeFieldState();
+}
+
+class _KodeFieldState extends State<KodeField> {
+  bool terbuka = false;
+
+  Future<void> _buka() async {
+    if (!widget.bolehDisetujui) {
+      toast(context, 'Kode tidak bisa diubah. Perubahan kode harus disetujui Owner.', error: true);
+      return;
+    }
+    final ok = await konfirmasi(
+      context,
+      'Kode adalah kunci utama (primary key) yang dipakai di transaksi, stok, dan laporan. '
+      'Setujui perubahan kode ini?',
+      tombol: 'Setujui & Ubah',
+    );
+    if (ok && mounted) setState(() => terbuka = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final kunci = !terbuka;
+    return TextFormField(
+      controller: widget.controller,
+      readOnly: kunci,
+      inputFormatters: [if (widget.maxLength != null) LengthLimitingTextInputFormatter(widget.maxLength)],
+      validator: widget.validator,
+      style: kunci ? const TextStyle(color: AppColors.muted) : null,
+      decoration: InputDecoration(
+        labelText: widget.label,
+        helperText: terbuka
+            ? 'Disetujui Owner: kode boleh diubah'
+            : widget.dataLama
+                ? 'Kode terkunci'
+                : 'Dibuat otomatis berurutan',
+        suffixIcon: widget.dataLama
+            ? IconButton(
+                tooltip: terbuka ? 'Kode bisa diubah' : 'Minta ubah kode (persetujuan Owner)',
+                onPressed: terbuka ? null : _buka,
+                icon: Icon(terbuka ? Icons.lock_open_rounded : Icons.lock_rounded, size: 18),
+              )
+            : const Icon(Icons.lock_rounded, size: 18),
       ),
     );
   }
