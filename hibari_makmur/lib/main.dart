@@ -16,6 +16,7 @@ import 'data/transaksi_repo.dart';
 import 'shell.dart';
 import 'utils/foto.dart';
 import 'utils/lokasi.dart';
+import 'widgets/common.dart' show GeserTarik;
 import 'theme.dart';
 
 Future<void> main() async {
@@ -73,6 +74,8 @@ class SinarSehatiApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           title: 'Sinar Sehati',
           theme: buildTheme(),
+          // Tanpa scrollbar: gulir dengan menekan & menarik (mouse juga).
+          scrollBehavior: const GeserTarik(),
           home: const AuthGate(),
         ),
       ),

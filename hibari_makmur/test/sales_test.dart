@@ -8,8 +8,11 @@ import 'package:hibari_makmur/main.dart';
 import 'package:hibari_makmur/models/models.dart';
 import 'package:hibari_makmur/pages/kunjungan_aksi.dart';
 import 'package:hibari_makmur/pages/kunjungan_sales_page.dart';
+import 'package:hibari_makmur/pages/pesanan_sales_page.dart' show LinkPenjualan;
+import 'package:hibari_makmur/pages/transaksi_page.dart' show DetailTransaksiDialog;
 import 'package:hibari_makmur/shell.dart';
 import 'package:hibari_makmur/utils/lokasi.dart';
+import 'package:hibari_makmur/widgets/peta_kunjungan.dart';
 
 /// Gambar PNG 1x1 piksel sebagai pengganti foto kamera di tes.
 final _foto = Uint8List.fromList(const [
@@ -20,9 +23,24 @@ final _foto = Uint8List.fromList(const [
   0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ]);
 
-/// Mengambil foto toko & selfie di dialog check-in (kamera dipalsukan).
+/// Faktur penjualan Piutang Rp 100.000 untuk tes penagihan.
+Transaksi _piutang(AppState s) {
+  final b = s.barang.first;
+  final t = Transaksi(
+    kode: 'PJ99999',
+    tanggal: DateTime.now(),
+    pihak: s.pelanggan.firstWhere((k) => k.nama != 'UMUM').nama,
+    items: [ItemTransaksi(kodeBarang: b.kode, namaBarang: b.nama, satuan: b.satuan, qty: 10, harga: 10000)],
+    status: 'Piutang',
+    jatuhTempo: DateTime.now().add(const Duration(days: 30)),
+  );
+  s.penjualan.add(t);
+  return t;
+}
+
+/// Mengambil foto selfie di dialog check-in (kamera dipalsukan).
 Future<void> _ambilFoto(WidgetTester tester) async {
-  for (final t in ['Ambil Foto Toko', 'Ambil Foto Selfie']) {
+  for (final t in ['Ambil Foto Selfie']) {
     await tester.ensureVisible(find.text(t));
     await tester.pumpAndSettle();
     await tester.tap(find.text(t));
@@ -174,6 +192,8 @@ void main() {
     expect(find.text('2 pesanan'), findsWidgets);
 
     // Detail pesanan menampilkan barang dan tombol proses.
+    await tester.ensureVisible(find.byTooltip('Detail Pesanan').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Detail Pesanan').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('Pesanan PS0000'), findsOneWidget);
@@ -188,6 +208,21 @@ void main() {
     expect(state.penjualan, hasLength(1));
     expect(state.pesananSales.where((p) => p.baru), hasLength(1));
     expect(find.textContaining('dikirim sebagai penjualan PJ00001'), findsOneWidget);
+
+    // Penjualan dari pesanan mencatat sales yang mengambil pesanannya.
+    final pj = state.penjualan.single;
+    final sales = state.salesPenjualan(pj)!;
+    expect(sales.nama, state.pesananSales.firstWhere((p) => p.kodePenjualan == pj.kode).sales);
+    expect(state.teksSalesPenjualan(pj), contains(sales.nama));
+
+    // Nomor penjualan di tabel bisa ditekan untuk langsung membuka fakturnya.
+    final link = find.widgetWithText(LinkPenjualan, 'PJ00001');
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(find.byType(DetailTransaksiDialog), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Halaman Kunjungan Sales menandai kunjungan yang perlu dicek', (tester) async {
@@ -200,9 +235,24 @@ void main() {
     expect(find.text('2 kunjungan'), findsOneWidget);
     expect(find.text('Perlu Dicek'), findsWidgets);
 
+    // Peta baru tampil setelah tombol Peta ditekan.
+    expect(find.byType(PetaKunjungan), findsNothing);
+    await tester.tap(find.text('Peta'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PetaKunjungan), findsOneWidget);
+    await tester.tap(find.text('Tutup'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Detail Kunjungan').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Detail Kunjungan').first);
     await tester.pumpAndSettle();
     expect(find.text('Aktivitas'), findsOneWidget);
+    expect(find.byType(PetaSatuKunjungan), findsNothing);
+    await tester.ensureVisible(find.text('Lihat Peta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lihat Peta'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PetaSatuKunjungan), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -210,7 +260,7 @@ void main() {
     final s = AppState();
     const dekat = Koordinat(5.5486, 95.3240); // sekitar 40 m dari TOKO MAJU
     expect(s.kunjunganAktif('Budi Sales'), isNull);
-    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi Sales', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
+    expect(await s.checkIn(fotoSelfie: _foto, sales: 'Budi Sales', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
         isNull);
     final k = s.kunjunganAktif('Budi Sales')!;
     expect(k.kode, 'KJ00005');
@@ -219,7 +269,7 @@ void main() {
     expect(k.latIn, 5.5486);
 
     // Satu sales hanya boleh punya satu kunjungan berjalan.
-    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi Sales', outlet: 'KO FENDY', kodePelanggan: 'PLG005', lokasi: dekat),
+    expect(await s.checkIn(fotoSelfie: _foto, sales: 'Budi Sales', outlet: 'KO FENDY', kodePelanggan: 'PLG005', lokasi: dekat),
         contains('belum check-out'));
 
     expect(await s.tambahAktivitas(k, 'Cek stok'), isNull);
@@ -244,16 +294,16 @@ void main() {
   test('Check-in ditolak di luar radius 100 m, tanpa GPS, atau outlet tanpa titik', () async {
     final s = AppState();
     // Sekitar 1,6 km dari TOKO MAJU.
-    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001',
+    expect(await s.checkIn(fotoSelfie: _foto, sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001',
             lokasi: const Koordinat(5.5627, 95.3238)),
         allOf(contains('radius 100 m'), contains('m dari TOKO MAJU')));
-    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001'), contains('GPS wajib'));
+    expect(await s.checkIn(fotoSelfie: _foto, sales: 'Budi', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001'), contains('GPS wajib'));
     // BANGUN JAYA belum punya titik lokasi.
-    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi', outlet: 'BANGUN JAYA', kodePelanggan: 'PLG002',
+    expect(await s.checkIn(fotoSelfie: _foto, sales: 'Budi', outlet: 'BANGUN JAYA', kodePelanggan: 'PLG002',
             lokasi: const Koordinat(3.59, 98.67)),
         contains('belum punya titik lokasi'));
     // Nama outlet yang sudah terdaftar tidak boleh didaftarkan ulang sebagai outlet baru.
-    expect(await s.checkIn(fotoToko: _foto, fotoSelfie: _foto, sales: 'Budi', outlet: 'toko maju', lokasi: const Koordinat(5.5483, 95.3238)),
+    expect(await s.checkIn(fotoSelfie: _foto, sales: 'Budi', outlet: 'toko maju', lokasi: const Koordinat(5.5483, 95.3238)),
         contains('sudah terdaftar'));
     expect(s.kunjunganAktif('Budi'), isNull);
   });
@@ -398,7 +448,7 @@ void main() {
   testWidgets('Tombol check-out baru aktif setelah 10 menit', (tester) async {
     final state = await _bukaApp(tester, 'sales@sinarsehati.id');
     await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
-    await state.checkIn(fotoToko: _foto, fotoSelfie: _foto, 
+    await state.checkIn(fotoSelfie: _foto, 
         sales: 'Rina Lestari', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: const Koordinat(5.5483, 95.3238));
     tester.widget<ShellNav>(find.byType(ShellNav)).buka('Kunjungan Sales');
     await tester.pumpAndSettle();
@@ -513,12 +563,22 @@ void main() {
     await tester.tap(find.text('Pakai lokasi saya sekarang'));
     await tester.pumpAndSettle();
     expect(find.text('5.54830, 95.32380'), findsOneWidget);
+    // Di aplikasi Android, Sales wajib memotret toko.
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ambil foto toko dulu.'), findsOneWidget);
+    expect(state.cariKontak(false, 'TOKO LAPANGAN'), isNull);
+    await tester.ensureVisible(find.text('Ambil Foto Toko'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ambil Foto Toko'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Simpan'));
     await tester.pumpAndSettle();
 
     final k = state.cariKontak(false, 'TOKO LAPANGAN')!;
     expect(k.lat, closeTo(5.5483, 0.00001));
     expect(k.lng, closeTo(95.3238, 0.00001));
+    expect(await state.unduhFotoToko(k), _foto);
   });
 
   testWidgets('Sales mendaftarkan titik outlet lama yang belum punya lokasi saat check-in', (tester) async {
@@ -556,14 +616,9 @@ void main() {
     if (aktif != null) await s.checkOut(aktif);
     const dekat = Koordinat(5.5486, 95.3240);
     expect(await s.checkIn(sales: 'Rina Lestari', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
-        contains('foto toko'));
-    expect(
-        await s.checkIn(
-            fotoToko: _foto, sales: 'Rina Lestari', outlet: 'TOKO MAJU', kodePelanggan: 'PLG001', lokasi: dekat),
         contains('foto selfie'));
     expect(
         await s.checkIn(
-            fotoToko: _foto,
             fotoSelfie: _foto,
             sales: 'Rina Lestari',
             outlet: 'TOKO MAJU',
@@ -572,7 +627,8 @@ void main() {
         isNull);
     final k = s.kunjunganAktif('Rina Lestari')!;
     expect(k.adaFoto, isTrue);
-    expect(await s.unduhFotoKunjungan(k.fotoToko!), _foto);
+    expect(k.fotoToko, isNull);
+    expect(await s.unduhFotoKunjungan(k.fotoSelfie!), _foto);
   });
 
   testWidgets('Web: tidak ada Check-in; tekan nama toko menampilkan foto', (tester) async {
@@ -581,7 +637,6 @@ void main() {
     final state = await _bukaApp(tester, 'owner@sinarsehati.id');
     await state.checkOut(state.kunjunganAktif('Rina Lestari')!);
     await state.checkIn(
-        fotoToko: _foto,
         fotoSelfie: _foto,
         sales: 'Rina Lestari',
         outlet: 'TOKO MAJU',
@@ -595,9 +650,86 @@ void main() {
     await tester.tap(find.text('TOKO MAJU').first);
     await tester.pumpAndSettle();
     expect(find.byType(FotoKunjunganDialog), findsOneWidget);
-    expect(find.text('Foto Toko'), findsOneWidget);
     expect(find.text('Foto Selfie Sales'), findsOneWidget);
-    expect(find.byType(Image), findsNWidgets(2));
+    expect(find.byType(Image), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  test('Foto toko pelanggan tersimpan di Data Pelanggan', () async {
+    final s = AppState();
+    final k = s.pelanggan.firstWhere((e) => e.kode == 'PLG001');
+    expect(await s.unduhFotoToko(k), isNull);
+    expect(await s.simpanFotoToko(k, _foto), isNull);
+    expect(k.fotoToko, isNotNull);
+    expect(await s.unduhFotoToko(k), _foto);
+  });
+
+  test('Penagihan sales menunggu persetujuan, lalu faktur lunas', () async {
+    final s = AppState();
+    final t = _piutang(s);
+    final total = t.total;
+    expect(s.sisaTagihan(t), total);
+    // Cicilan pertama oleh sales: menunggu, piutang belum berkurang.
+    expect(await s.catatPenagihan(t: t, jumlah: 1000, sales: 'Rina Lestari', admin: false), isNull);
+    final p = s.penagihan.first;
+    expect(p.menunggu, isTrue);
+    expect(s.sisaPiutang(t), total);
+    expect(s.sisaTagihan(t), total - 1000);
+    // Tidak bisa menagih melebihi sisa.
+    expect(await s.catatPenagihan(t: t, jumlah: total, sales: 'Rina Lestari', admin: false), contains('melebihi'));
+    // Admin menerima setoran.
+    expect(await s.periksaPenagihan(p, true), isNull);
+    expect(s.sisaPiutang(t), total - 1000);
+    expect(t.lunas, isFalse);
+    // Sisa ditagih Admin sendiri: langsung disetujui, faktur lunas.
+    expect(await s.catatPenagihan(t: t, jumlah: total - 1000, sales: '-', admin: true), isNull);
+    expect(t.lunas, isTrue);
+    expect(s.sisaPiutang(t), 0);
+  });
+
+  test('Tagihan yang ditolak tidak mengurangi piutang', () async {
+    final s = AppState();
+    final t = _piutang(s);
+    await s.catatPenagihan(t: t, jumlah: 5000, sales: 'Rina Lestari', admin: false);
+    final p = s.penagihan.first;
+    expect(await s.periksaPenagihan(p, false), isNull);
+    expect(p.status, 'Ditolak');
+    expect(s.sisaTagihan(t), t.total);
+    expect(await s.periksaPenagihan(p, true), contains('sudah diperiksa'));
+  });
+
+  testWidgets('Piutang langsung tampil di Penagihan dan bisa ditagih', (tester) async {
+    final state = await _bukaApp(tester, 'admin@sinarsehati.id');
+    final t = _piutang(state);
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Penagihan');
+    await tester.pumpAndSettle();
+    expect(find.text('Piutang Belum Lunas (1)'), findsOneWidget);
+    expect(find.widgetWithText(LinkPenjualan, t.kode), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Tagih'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tagih'));
+    await tester.pumpAndSettle();
+    // Faktur & jumlah sudah terisi, tinggal simpan.
+    expect(find.widgetWithText(TextField, '100.000'), findsOneWidget);
+    await tester.tap(find.text('Simpan Tagihan'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // Dicatat Admin: langsung diterima, faktur lunas dan hilang dari daftar piutang.
+    expect(t.lunas, isTrue);
+    expect(find.text('Piutang Belum Lunas (0)'), findsOneWidget);
+  });
+
+  testWidgets('Penagihan tampil untuk piutang dari pesanan sales', (tester) async {
+    final state = await _bukaApp(tester, 'admin@sinarsehati.id');
+    final p = state.pesananSales.firstWhere((e) => e.baru);
+    expect(
+        await state.prosesPesanan(p,
+            statusBayar: 'Piutang', oleh: 'Admin', jatuhTempo: DateTime.now().add(const Duration(days: 30))),
+        isNull);
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Penagihan');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Piutang Belum Lunas (1)'), findsOneWidget);
   });
 }

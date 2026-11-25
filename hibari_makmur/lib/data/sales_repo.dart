@@ -50,6 +50,37 @@ class SalesRepo {
     return rows.map(_kunjungan).toList();
   }
 
+  Future<List<Penagihan>> semuaPenagihan() async {
+    final rows = await _semua('penagihan', '*, salesman(nama)', 'tanggal');
+    return [
+      for (final m in rows)
+        Penagihan(
+          kode: m['kode'] as String,
+          kodePenjualan: m['kode_penjualan'] as String,
+          sales: ((m['salesman'] as Map?)?['nama'] as String?) ?? '-',
+          tanggal: DateTime.parse(m['tanggal'] as String).toLocal(),
+          jumlah: (m['jumlah'] as num).toDouble(),
+          metode: (m['metode'] as String?) ?? 'Tunai',
+          catatan: (m['catatan'] as String?) ?? '',
+          status: (m['status'] as String?) ?? 'Menunggu',
+          diperiksaPada: m['diperiksa_pada'] == null ? null : DateTime.parse(m['diperiksa_pada'] as String).toLocal(),
+        ),
+    ];
+  }
+
+  Future<String> catatPenagihan(String kodePenjualan, double jumlah, String metode, String catatan) async {
+    final kode = await _db.rpc('catat_penagihan', params: {
+      'p_kode_penjualan': kodePenjualan,
+      'p_jumlah': jumlah,
+      'p_metode': metode,
+      'p_catatan': catatan,
+    });
+    return kode as String;
+  }
+
+  Future<void> periksaPenagihan(String kode, bool setuju) =>
+      _db.rpc('periksa_penagihan', params: {'p_kode': kode, 'p_setuju': setuju});
+
   Future<List<PesananSales>> semuaPesanan() async {
     // Nama salesman, pemroses, outlet & barang diambil lewat FOREIGN KEY; nomor
     // pengirimannya dari penjualan.kode_pesanan (relasi balik).
@@ -70,13 +101,11 @@ class SalesRepo {
     double? lat,
     double? lng,
     String catatan = '',
-    required Uint8List fotoToko,
     required Uint8List fotoSelfie,
   }) async {
-    // Foto diunggah dulu ke folder milik akun ini, lalu lokasinya disimpan
-    // bersama kunjungan. Database menolak check-in tanpa kedua foto.
+    // Selfie diunggah dulu ke folder milik akun ini, lalu lokasinya disimpan
+    // bersama kunjungan. Database menolak check-in tanpa selfie.
     final waktu = DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[^0-9]'), '').substring(0, 14);
-    final toko = await _unggahFoto(fotoToko, '${waktu}_toko.jpg');
     final selfie = await _unggahFoto(fotoSelfie, '${waktu}_selfie.jpg');
     final kode = await _db.rpc('check_in_kunjungan', params: {
       'p_outlet': outlet,
@@ -85,7 +114,6 @@ class SalesRepo {
       'p_lat': lat,
       'p_lng': lng,
       'p_catatan': catatan,
-      'p_foto_toko': toko,
       'p_foto_selfie': selfie,
     });
     return kode as String;

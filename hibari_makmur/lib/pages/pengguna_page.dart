@@ -8,8 +8,18 @@ import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
 
-class PenggunaPage extends StatelessWidget {
+class PenggunaPage extends StatefulWidget {
   const PenggunaPage({super.key});
+
+  @override
+  State<PenggunaPage> createState() => _PenggunaPageState();
+}
+
+class _PenggunaPageState extends State<PenggunaPage> {
+  /// Urutan role di daftar: Pemilik (Owner), Admin, lalu Sales.
+  static const urutanRole = ['Owner', 'Admin', 'Sales'];
+  static const semuaRole = 'Semua Role';
+  String filterRole = semuaRole;
 
   static String _hakAkses(Pengguna p) {
     if (p.role == 'Owner') return 'Semua menu';
@@ -25,14 +35,25 @@ class PenggunaPage extends StatelessWidget {
     final db = s.penggunaRepo != null;
     final emailSaya = AuthScope.read(context).user?.email.toLowerCase();
 
-    final daftar = [...s.pengguna];
-    if (db) {
-      // Akun yang perlu perhatian (belum aktif) di atas, lalu yang terbaru.
-      daftar.sort((a, b) {
-        if (a.aktif != b.aktif) return a.aktif ? 1 : -1;
-        return (b.dibuatPada ?? DateTime(2000)).compareTo(a.dibuatPada ?? DateTime(2000));
-      });
+    int posisi(String role) {
+      final i = urutanRole.indexOf(role);
+      return i < 0 ? urutanRole.length : i;
     }
+
+    final daftar = [
+      for (final p in s.pengguna)
+        if (filterRole == semuaRole || p.role == filterRole) p,
+    ];
+    // Dikelompokkan per role (Owner, Admin, Sales); dalam satu role akun yang
+    // belum aktif di atas, lalu yang terbaru.
+    daftar.sort((a, b) {
+      final r = posisi(a.role).compareTo(posisi(b.role));
+      if (r != 0) return r;
+      if (db && a.aktif != b.aktif) return a.aktif ? 1 : -1;
+      if (db) return (b.dibuatPada ?? DateTime(2000)).compareTo(a.dibuatPada ?? DateTime(2000));
+      return 0;
+    });
+    final jumlahRole = {for (final r in urutanRole) r: s.pengguna.where((p) => p.role == r).length};
     final belumAktif = daftar.where((p) => !p.aktif).length;
 
     return Column(
@@ -74,7 +95,21 @@ class PenggunaPage extends StatelessWidget {
           ),
         SectionCard(
           title: 'Daftar Pengguna (${daftar.length})',
-          child: SimpleTable(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              FilterDropdown(
+                width: 200,
+                value: filterRole,
+                items: const [semuaRole, ...urutanRole],
+                onChanged: (v) => setState(() => filterRole = v),
+              ),
+              Text(
+                [for (final r in urutanRole) '${r == 'Owner' ? 'Pemilik' : r}: ${jumlahRole[r]}'].join('  ·  '),
+                style: const TextStyle(color: AppColors.muted),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            SimpleTable(
             emptyText: db ? 'Belum ada pengguna.' : 'Belum ada data',
             columns: [
               kol('No'),
@@ -134,6 +169,7 @@ class PenggunaPage extends StatelessWidget {
                 ]),
             ],
           ),
+          ]),
         ),
       ],
     );

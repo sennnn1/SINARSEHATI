@@ -28,15 +28,17 @@ DataFaktur dataFaktur(BuildContext context, Transaksi t, {required bool penjuala
   );
 }
 
-/// Langsung membuka dialog cetak (tanpa halaman pratinjau) memakai
-/// pengaturan faktur yang tersimpan.
+/// Langsung membuka dialog printer (tanpa halaman pengaturan). Tata letak
+/// faktur otomatis mengikuti kertas printer yang dipilih di dialog itu
+/// (A4/A5, continuous form, atau struk 58/80 mm); ukuran di Pengaturan hanya
+/// dipakai sebagai pilihan awal.
 Future<void> cetakFaktur(BuildContext context, Transaksi t, {required bool penjualan}) async {
   final data = dataFaktur(context, t, penjualan: penjualan);
   final s = AppScope.read(context);
   final dicetak = await Printing.layoutPdf(
     name: 'Faktur-${t.kode}',
     format: formatKertas(data.pengaturan.ukuran),
-    onLayout: (_) => buatFakturPdf(data),
+    onLayout: (kertas) => buatFakturPdf(data, kertas: kertas),
   );
   if (dicetak) s.tandaiDicetak(t);
 }
@@ -191,13 +193,14 @@ class _PengaturanFakturPanelState extends State<PengaturanFakturPanel> {
           style: const TextStyle(color: AppColors.muted, fontSize: 12),
         ),
         const SizedBox(height: 18),
-        const Text('Rangkap', style: TextStyle(fontWeight: FontWeight.w600)),
+        const Text('Keterangan lapis kertas', style: TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final r in PengaturanFaktur.rangkapList)
             ChoiceChip(
-              label: Text(r),
-              selected: cfg.rangkap == r,
+              label: Text(r == 'Tidak' ? 'Tanpa keterangan' : 'Kertas NCR 3 lapis'),
+              // Nilai lama '3 lembar' sekarang sama dengan NCR (dicetak sekali).
+              selected: (cfg.rangkap == '3 lembar' ? 'NCR 3 ply' : cfg.rangkap) == r,
               onSelected: (_) => _ubah((f) {
                 f.rangkap = r;
                 if (r == 'NCR 3 ply') {
@@ -210,12 +213,10 @@ class _PengaturanFakturPanelState extends State<PengaturanFakturPanel> {
         ]),
         const SizedBox(height: 4),
         Text(
-          switch (cfg.rangkap) {
-            'NCR 3 ply' => 'Kertas rangkap 3 (putih/merah/kuning) di printer dot matrix: sekali cetak '
-                'langsung jadi 3 lembar. Keterangan warna lembar dicetak di bagian bawah.',
-            '3 lembar' => 'Untuk printer biasa: faktur dicetak 3 kali, tiap lembar diberi label peruntukannya.',
-            _ => 'Cetak satu lembar saja.',
-          },
+          cfg.rangkap == 'Tidak'
+              ? 'Faktur selalu dicetak sekali. Kalau printer memakai kertas NCR, rangkapnya terbentuk otomatis.'
+              : 'Faktur dicetak sekali; kertas NCR di printer dot matrix otomatis jadi 3 lapis '
+                  '(putih/merah/kuning). Peruntukan tiap lapis dicetak di bagian bawah faktur.',
           style: const TextStyle(color: AppColors.muted, fontSize: 12),
         ),
         if (cfg.rangkap != 'Tidak') ...[
@@ -226,9 +227,7 @@ class _PengaturanFakturPanelState extends State<PengaturanFakturPanel> {
               child: TextField(
                 controller: _label[i],
                 decoration: InputDecoration(
-                  labelText: cfg.rangkap == 'NCR 3 ply'
-                      ? 'Lembar ${PengaturanFaktur.warnaNcr[i].toLowerCase()} untuk'
-                      : 'Lembar ${i + 1} untuk',
+                  labelText: 'Lapis ${PengaturanFaktur.warnaNcr[i].toLowerCase()} untuk',
                 ),
                 onChanged: (v) => _ubah((f) => f.labelLembar[i] = v),
               ),

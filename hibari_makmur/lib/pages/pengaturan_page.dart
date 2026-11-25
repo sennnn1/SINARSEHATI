@@ -24,6 +24,10 @@ class _PengaturanPageState extends State<PengaturanPage> {
   /// menyimpan profil bawaan menimpa data di database.
   ProfilToko? _sumber;
 
+  /// Data yang sudah tersimpan terkunci; tekan Edit dulu untuk mengubah.
+  bool ubahProfil = false;
+  bool ubahFaktur = false;
+
   void _isiForm(ProfilToko p) {
     _sumber = p;
     nama.text = p.nama;
@@ -68,6 +72,13 @@ class _PengaturanPageState extends State<PengaturanPage> {
           left: SectionCard(
             title: 'Profil Toko',
             icon: Icons.storefront_outlined,
+            trailing: ubahProfil
+                ? null
+                : OutlinedButton.icon(
+                    onPressed: () => setState(() => ubahProfil = true),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Edit'),
+                  ),
             child: Form(
               key: _form,
               child: Column(
@@ -75,37 +86,48 @@ class _PengaturanPageState extends State<PengaturanPage> {
                 children: [
                   TextFormField(
                     controller: nama,
+                    readOnly: !ubahProfil,
                     decoration: const InputDecoration(labelText: 'Nama Toko'),
                     validator: (v) => (v ?? '').trim().isEmpty ? 'Wajib diisi' : null,
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: alamat,
+                    readOnly: !ubahProfil,
                     maxLines: 2,
                     decoration: const InputDecoration(labelText: 'Alamat'),
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(controller: telepon, decoration: const InputDecoration(labelText: 'Telepon')),
+                  TextFormField(controller: telepon, readOnly: !ubahProfil, decoration: const InputDecoration(labelText: 'Telepon')),
                   const SizedBox(height: 12),
-                  TextFormField(controller: email, decoration: const InputDecoration(labelText: 'Email')),
-                  const SizedBox(height: 16),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.icon(
-                      onPressed: () {
-                        if (!_form.currentState!.validate()) return;
-                        s.simpanProfil(ProfilToko(
-                          nama: nama.text.trim(),
-                          alamat: alamat.text.trim(),
-                          telepon: telepon.text.trim(),
-                          email: email.text.trim(),
-                        ));
-                        toast(context, 'Profil toko disimpan');
-                      },
-                      icon: const Icon(Icons.save_outlined, size: 18),
-                      label: const Text('Simpan Profil'),
-                    ),
-                  ),
+                  TextFormField(controller: email, readOnly: !ubahProfil, decoration: const InputDecoration(labelText: 'Email')),
+                  if (ubahProfil) ...[
+                    const SizedBox(height: 16),
+                    Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _isiForm(s.profil);
+                          ubahProfil = false;
+                        }),
+                        child: const Text('Batal'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: () {
+                          if (!_form.currentState!.validate()) return;
+                          s.simpanProfil(ProfilToko(
+                            nama: nama.text.trim(),
+                            alamat: alamat.text.trim(),
+                            telepon: telepon.text.trim(),
+                            email: email.text.trim(),
+                          ));
+                          setState(() => ubahProfil = false);
+                          toast(context, 'Profil toko disimpan');
+                        },
+                        icon: const Icon(Icons.save_outlined, size: 18),
+                        label: const Text('Simpan Profil'),
+                      ),
+                    ]),
+                  ],
                 ],
               ),
             ),
@@ -117,17 +139,40 @@ class _PengaturanPageState extends State<PengaturanPage> {
                 title: 'Faktur',
                 icon: Icons.receipt_long,
                 iconColor: AppColors.brand,
-                trailing: OutlinedButton.icon(
-                  onPressed: s.penjualan.isEmpty
-                      ? null
-                      : () {
-                          final terbaru = [...s.penjualan]..sort((a, b) => b.kode.compareTo(a.kode));
-                          bukaFaktur(context, terbaru.first, penjualan: true);
-                        },
-                  icon: const Icon(Icons.visibility_outlined, size: 18),
-                  label: const Text('Lihat Contoh'),
+                trailing: Wrap(spacing: 8, runSpacing: 8, children: [
+                  OutlinedButton.icon(
+                    onPressed: s.penjualan.isEmpty
+                        ? null
+                        : () {
+                            final terbaru = [...s.penjualan]..sort((a, b) => b.kode.compareTo(a.kode));
+                            bukaFaktur(context, terbaru.first, penjualan: true);
+                          },
+                    icon: const Icon(Icons.visibility_outlined, size: 18),
+                    label: const Text('Lihat Contoh'),
+                  ),
+                  ubahFaktur
+                      ? FilledButton.icon(
+                          onPressed: () {
+                            setState(() => ubahFaktur = false);
+                            toast(context, 'Pengaturan faktur disimpan');
+                          },
+                          icon: const Icon(Icons.check, size: 18),
+                          label: const Text('Selesai'),
+                        )
+                      : OutlinedButton.icon(
+                          onPressed: () => setState(() => ubahFaktur = true),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text('Edit'),
+                        ),
+                ]),
+                // Terkunci sampai tombol Edit ditekan (perubahan tersimpan otomatis).
+                child: AbsorbPointer(
+                  absorbing: !ubahFaktur,
+                  child: Opacity(
+                    opacity: ubahFaktur ? 1 : 0.6,
+                    child: PengaturanFakturPanel(state: s, scroll: false),
+                  ),
                 ),
-                child: PengaturanFakturPanel(state: s, scroll: false),
               ),
               const SizedBox(height: 16),
               SectionCard(

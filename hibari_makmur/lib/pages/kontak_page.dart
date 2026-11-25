@@ -1,6 +1,12 @@
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+
 import '../auth/auth_service.dart';
+import '../utils/foto.dart';
 import '../utils/lokasi.dart';
+import 'kunjungan_aksi.dart' show FotoTokoDialog, KotakFoto;
 
 import '../data/app_state.dart';
 import '../models/models.dart';
@@ -146,7 +152,8 @@ class _KontakPageState extends State<KontakPage> {
                   final bulanIni = trx
                       .where((t) => t.tanggal.year == now.year && t.tanggal.month == now.month)
                       .fold<double>(0, (a, t) => a + t.total);
-                  final belum = trx.where((t) => !t.lunas).fold<double>(0, (a, t) => a + t.total);
+                  // Piutang dikurangi tagihan yang sudah diterima (menu Penagihan).
+                  final belum = trx.where((t) => !t.lunas).fold<double>(0, (a, t) => a + s.sisaPiutang(t));
                   return DataRow(
                     cells: [
                       sel('${i + 1}'),
@@ -176,6 +183,16 @@ class _KontakPageState extends State<KontakPage> {
                                 builder: (_) => RincianBelanjaDialog(kontak: k, supplier: sup, tahunAwal: tahun),
                               ),
                             ),
+                            if (!sup)
+                              AksiButton(
+                                icon: k.fotoToko == null ? Icons.add_a_photo_outlined : Icons.photo_outlined,
+                                tooltip: k.fotoToko == null ? 'Belum ada foto toko' : 'Foto toko',
+                                color: k.fotoToko == null ? AppColors.muted : AppColors.brand,
+                                onPressed: () => showDialog(
+                                  context: context,
+                                  builder: (_) => FotoTokoDialog(kontak: k),
+                                ),
+                              ),
                             if (sup)
                               AksiButton(
                                 icon: Icons.inventory_2_outlined,
@@ -201,9 +218,12 @@ class _KontakPageState extends State<KontakPage> {
                               tooltip: 'Hapus',
                               color: AppColors.red,
                               onPressed: () async {
+                                // Dicek dulu supaya tidak perlu menunggu penolakan dari database.
+                                final alasan = s.alasanTidakBisaDihapus(sup, k);
+                                if (alasan != null) return toast(context, alasan, error: true);
                                 if (!await konfirmasi(context, 'Hapus $label ${k.nama}?')) return;
-                                s.hapusKontak(sup, k.kode);
-                                if (context.mounted) toast(context, '${k.nama} dihapus');
+                                final err = await s.hapusKontak(sup, k.kode);
+                                if (context.mounted) toast(context, err ?? '${k.nama} dihapus', error: err != null);
                               },
                             ),
                           ],
@@ -366,6 +386,36 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
   bool mengambilLokasi = false;
   String? errorLokasi;
 
+  /// Foto toko baru (khusus pelanggan). Wajib saat Sales mendaftarkan
+  /// pelanggan baru dari aplikasi Android.
+  Uint8List? fotoToko;
+  String? errorFoto;
+  bool memotret = false;
+
+  bool get wajibFoto =>
+      !widget.supplier &&
+      widget.kontak == null &&
+      !kIsWeb &&
+      AuthScope.read(context).user?.role == 'Sales';
+
+  Future<void> _ambilFotoToko() async {
+    final ambil = AppScope.read(context).ambilFoto;
+    if (ambil == null) return setState(() => errorFoto = 'Kamera tidak tersedia di perangkat ini.');
+    setState(() {
+      memotret = true;
+      errorFoto = null;
+    });
+    try {
+      final f = await ambil(selfie: false);
+      if (mounted) setState(() => fotoToko = f);
+    } on FotoGagal catch (e) {
+      if (mounted) setState(() => errorFoto = e.pesan);
+    } catch (e) {
+      if (mounted) setState(() => errorFoto = 'Foto tidak bisa diambil: $e');
+    }
+    if (mounted) setState(() => memotret = false);
+  }
+
   Future<void> _lokasiSaya() async {
     final ambil = AppScope.read(context).ambilLokasi;
     if (ambil == null) return setState(() => errorLokasi = 'GPS tidak tersedia di perangkat ini.');
@@ -414,6 +464,10 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
       title: '${widget.kontak == null ? 'Tambah' : 'Ubah'} $label',
       onSave: () {
         if (!_form.currentState!.validate()) return;
+        if (wajibFoto && fotoToko == null) {
+          setState(() => errorFoto = 'Ambil foto toko dulu.');
+          return;
+        }
         final titik = widget.supplier ? null : bacaKoordinat(lokasi.text);
         final k = Kontak(
           kode: kode.text.trim().toUpperCase(),
@@ -424,8 +478,9 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
           lat: bolehIsiGps ? titik?.lat : widget.kontak?.lat,
           lng: bolehIsiGps ? titik?.lng : widget.kontak?.lng,
           termin: termin,
+          fotoToko: widget.kontak?.fotoToko,
         );
-        s.simpanKontak(widget.supplier, k, kodeLama: widget.kontak?.kode);
+        s.simpanKontak(widget.supplier, k, kodeLama: widget.kontak?.kode, fotoToko: fotoToko);
         Navigator.pop(context);
         toast(context, '${k.nama} tersimpan');
       },
@@ -533,6 +588,36 @@ class _KontakFormDialogState extends State<KontakFormDialog> {
                     label: const Text('Pakai lokasi saya sekarang'),
                   ),
                 ),
+              // Foto toko pelanggan baru; pelanggan lama diganti lewat tombol
+              // foto di tabel Data Pelanggan.
+              if (widget.kontak == null) ...[
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    wajibFoto ? 'Foto toko (wajib)' : 'Foto toko (opsional)',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 200,
+                    child: KotakFoto(
+                      label: 'Foto Toko',
+                      ikon: Icons.storefront_outlined,
+                      foto: fotoToko,
+                      onAmbil: memotret ? null : _ambilFotoToko,
+                    ),
+                  ),
+                ),
+                if (errorFoto != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(errorFoto!, style: const TextStyle(color: AppColors.red, fontSize: 12.5)),
+                  ),
+              ],
             ],
           ],
         ),

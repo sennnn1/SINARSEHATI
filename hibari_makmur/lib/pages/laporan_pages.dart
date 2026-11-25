@@ -357,7 +357,7 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
                     'Periode ${tglBulan(rentang.start)} – ${tglBulan(rentang.end)}'
                     '${status == 'Semua' ? '' : ' · Status $status'}'
                     '${daerah == 'Semua Daerah' ? '' : ' · Daerah $daerah'}',
-                header: ['Tanggal', 'No. Faktur', labelPihak, 'Daerah', 'Jumlah Item', 'Diskon', 'Total', 'Status'],
+                header: ['Tanggal', 'No. Faktur', labelPihak, 'Daerah', 'Jumlah Item', 'Diskon', 'Total', 'Status', if (pj) 'Sales'],
                 rows: [
                   for (final t in data)
                     [
@@ -369,6 +369,7 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
                       t.totalDiskon,
                       t.total,
                       t.status,
+                      if (pj) s.teksSalesPenjualan(t),
                     ],
                 ],
                 format: const {4: FormatKolom.angka, 5: FormatKolom.rupiah, 6: FormatKolom.rupiah},
@@ -435,6 +436,7 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
                 kol('Tanggal'),
                 kol('Kode'),
                 kol(labelPihak),
+                if (pj) kol('Sales'),
                 if (diskon > 0) kol('Diskon', angka: true),
                 kol('Total', angka: true),
                 kol('Status'),
@@ -452,6 +454,7 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
                       sel(tgl(t.tanggal)),
                       sel(t.kode),
                       sel(t.pihak),
+                      if (pj) sel(s.teksSalesPenjualan(t), color: s.salesPenjualan(t) == null ? AppColors.muted : null),
                       if (diskon > 0)
                         sel(t.adaDiskon ? '-${rupiah(t.totalDiskon)}' : '-',
                             color: t.adaDiskon ? AppColors.orange : null),

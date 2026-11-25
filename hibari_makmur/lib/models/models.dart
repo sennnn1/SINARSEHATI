@@ -161,7 +161,12 @@ class Kontak {
     this.lat,
     this.lng,
     this.termin = 0,
+    this.fotoToko,
   });
+
+  /// Foto toko pelanggan (lokasi file di Supabase Storage, bucket
+  /// `foto-pelanggan`); diambil saat mendaftarkan pelanggan. Null = belum ada.
+  String? fotoToko;
 
   /// Termin pembayaran bawaan (hari): 0 = Kontan, 30 / 60 = Kredit. Terisi
   /// otomatis di form transaksi saat pelanggan/supplier ini dipilih.
@@ -495,11 +500,12 @@ class PengaturanFaktur {
     'A4', 'A5', 'Continuous Form', 'Continuous 1/2', 'Struk 80 mm', 'Struk 58 mm', //
   ];
 
-  /// - Tidak       : satu lembar biasa.
-  /// - NCR 3 ply   : kertas rangkap 3 (putih/merah/kuning) untuk printer dot matrix;
-  ///                 sekali cetak jadi 3, jadi PDF tetap 1 halaman + keterangan warna lembar.
-  /// - 3 lembar    : kertas biasa; PDF berisi 3 salinan dengan label lembar masing-masing.
-  static const rangkapList = ['Tidak', 'NCR 3 ply', '3 lembar'];
+  /// Faktur selalu dicetak SEKALI. Rangkap 3 dibuat oleh kertas NCR di
+  /// printer dot matrix (sekali cetak langsung jadi 3 lapis).
+  /// - Tidak       : tanpa keterangan lembar.
+  /// - NCR 3 ply   : keterangan warna tiap lapis (putih/merah/kuning) di kaki faktur.
+  /// Nilai lama '3 lembar' (mencetak 3 salinan) diperlakukan sama dengan NCR.
+  static const rangkapList = ['Tidak', 'NCR 3 ply'];
   static const warnaNcr = ['Putih', 'Merah', 'Kuning'];
 
   String ukuran;
@@ -764,4 +770,39 @@ class PesananSales {
   double get subtotal => items.fold(0, (s, i) => s + i.subtotal);
   double get total => subtotal - diskon < 0 ? 0 : subtotal - diskon;
   int get jumlahQty => items.fold(0, (s, i) => s + i.qtyDasar);
+}
+
+/// Tagihan piutang yang dicatat sales (atau Admin) untuk satu faktur
+/// penjualan. Piutang baru berkurang setelah Owner/Admin menyetujuinya.
+class Penagihan {
+  Penagihan({
+    required this.kode,
+    required this.kodePenjualan,
+    required this.sales,
+    required this.tanggal,
+    required this.jumlah,
+    this.metode = 'Tunai',
+    this.catatan = '',
+    this.status = 'Menunggu',
+    this.diperiksaPada,
+  });
+
+  static const metodeList = ['Tunai', 'Transfer', 'Giro'];
+
+  final String kode;
+  final String kodePenjualan;
+
+  /// Nama sales penagih; '-' kalau dicatat langsung oleh Admin.
+  final String sales;
+  final DateTime tanggal;
+  final double jumlah;
+  final String metode;
+  final String catatan;
+
+  /// Menunggu (belum diperiksa), Disetujui, atau Ditolak.
+  String status;
+  DateTime? diperiksaPada;
+
+  bool get menunggu => status == 'Menunggu';
+  bool get disetujui => status == 'Disetujui';
 }

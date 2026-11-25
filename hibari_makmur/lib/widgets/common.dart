@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -171,12 +172,12 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = switch (status) {
-      'Lunas' || 'Aman' || 'Aktif' || 'Selesai' || 'Diproses' || 'Diterima' => (const Color(0xFFD9F5E3), const Color(0xFF167A43)),
+      'Lunas' || 'Aman' || 'Aktif' || 'Selesai' || 'Diproses' || 'Diterima' || 'Disetujui' => (const Color(0xFFD9F5E3), const Color(0xFF167A43)),
       'Baru' || 'Berlangsung' || 'Dipesan' => (const Color(0xFFDBEAFE), const Color(0xFF1D4ED8)),
-      'Perlu Dicek' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
+      'Perlu Dicek' || 'Menunggu' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
       'Piutang' || 'Hutang' => (const Color(0xFFFFF0B8), const Color(0xFF8A6100)),
       'Menipis' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
-      'Habis' || 'Dibatalkan' || 'Nonaktif' => (const Color(0xFFFDE2E2), const Color(0xFFB91C1C)),
+      'Habis' || 'Dibatalkan' || 'Nonaktif' || 'Ditolak' => (const Color(0xFFFDE2E2), const Color(0xFFB91C1C)),
       _ => (const Color(0xFFE5E7EB), const Color(0xFF4B5563)),
     };
     return Container(
@@ -331,9 +332,8 @@ DataCell selPanjang(String text, {double lebar = 340, int maxBaris = 2}) => Data
 
 /// Tabel sederhana dengan scroll horizontal dan paginasi opsional.
 class SimpleTable extends StatefulWidget {
-  /// Urut A-Z / Z-A dengan klik judul kolom. Dimatikan atas permintaan
-  /// revisi; ubah ke true untuk menyalakan lagi.
-  static bool bisaDiurutkan = false;
+  /// Urut A-Z / Z-A dengan klik judul kolom (false untuk mematikan).
+  static bool bisaDiurutkan = true;
 
   SimpleTable({
     super.key,
@@ -494,7 +494,6 @@ class _SimpleTableState extends State<SimpleTable> {
             : DataColumn(
                 label: c.label,
                 numeric: c.numeric,
-                tooltip: 'Klik untuk mengurutkan A-Z / Z-A',
                 onSort: (_, _) => setState(() {
                   if (_kolomUrut == i) {
                     // Klik ketiga kembali ke urutan asli.
@@ -516,12 +515,10 @@ class _SimpleTableState extends State<SimpleTable> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         LayoutBuilder(builder: (context, c) {
-          // Scrollbar terlihat kalau tabel lebih lebar dari layar; ruang kecil
-          // di kanan supaya efek hover tombol di kolom terakhir tidak terpotong.
-          return Scrollbar(
-            controller: _geser,
-            thumbVisibility: true,
-            child: SingleChildScrollView(
+          // Tabel lebih lebar dari layar digeser dengan menekan & menarik
+          // (tanpa scrollbar, lihat GeserTarik); ruang kecil di kanan supaya
+          // efek hover tombol di kolom terakhir tidak terpotong.
+          return SingleChildScrollView(
               controller: _geser,
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.only(right: 8, bottom: 10),
@@ -543,7 +540,6 @@ class _SimpleTableState extends State<SimpleTable> {
                   ),
                 ),
               ),
-            ),
           );
         }),
         if (total == 0)
@@ -757,6 +753,40 @@ class DateField extends StatelessWidget {
 /// Input khusus angka (hanya digit).
 List<TextInputFormatter> get hanyaAngka => [FilteringTextInputFormatter.digitsOnly];
 
+/// Input nominal uang: titik ribuan muncul otomatis saat mengetik
+/// (3000 -> 3.000). Nilainya dibaca dengan parseAngka.
+List<TextInputFormatter> get formatRupiah => [RibuanFormatter()];
+
+/// 3000 -> "3.000" untuk mengisi kolom uang dari kode.
+String teksRibuan(num v) => v.round() == 0 ? '' : angka(v.round());
+
+class RibuanFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final digit = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digit.isEmpty) return const TextEditingValue();
+    // Buang nol di depan (kecuali "0" saja), lalu beri titik tiap 3 angka.
+    final bersih = digit.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+    final buf = StringBuffer();
+    for (var i = 0; i < bersih.length; i++) {
+      if (i > 0 && (bersih.length - i) % 3 == 0) buf.write('.');
+      buf.write(bersih[i]);
+    }
+    final teks = buf.toString();
+    // Kursor tetap di belakang angka yang sama seperti sebelum diberi titik.
+    final cursor = newValue.selection.end.clamp(0, newValue.text.length);
+    var angkaSebelum = newValue.text.substring(0, cursor).replaceAll(RegExp(r'[^0-9]'), '').length;
+    angkaSebelum -= digit.length - bersih.length;
+    var pos = 0;
+    var dihitung = 0;
+    while (pos < teks.length && dihitung < angkaSebelum) {
+      if (teks[pos] != '.') dihitung++;
+      pos++;
+    }
+    return TextEditingValue(text: teks, selection: TextSelection.collapsed(offset: pos));
+  }
+}
+
 Future<bool> konfirmasi(BuildContext context, String pesan, {String tombol = 'Hapus'}) async {
   final ok = await showDialog<bool>(
     context: context,
@@ -777,10 +807,12 @@ Future<bool> konfirmasi(BuildContext context, String pesan, {String tombol = 'Ha
   return ok ?? false;
 }
 
-void toast(BuildContext context, String pesan, {bool error = false}) {
+void toast(BuildContext context, String pesan, {bool error = false, SnackBarAction? aksi}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
+      action: aksi,
+      duration: aksi == null ? const Duration(seconds: 4) : const Duration(seconds: 8),
       content: Row(children: [
         Icon(error ? Icons.error_outline : Icons.check_circle_outline, color: Colors.white, size: 20),
         const SizedBox(width: 10),
@@ -1109,6 +1141,9 @@ class _KodeFieldState extends State<KodeField> {
     return TextFormField(
       controller: widget.controller,
       readOnly: kunci,
+      // Menekan kolom kode yang terkunci langsung meminta persetujuan ubah
+      // (sebelumnya hanya ikon gembok kecil yang bisa ditekan).
+      onTap: kunci && widget.dataLama ? _buka : null,
       inputFormatters: [if (widget.maxLength != null) LengthLimitingTextInputFormatter(widget.maxLength)],
       validator: widget.validator,
       style: kunci ? const TextStyle(color: AppColors.muted) : null,
@@ -1117,7 +1152,7 @@ class _KodeFieldState extends State<KodeField> {
         helperText: terbuka
             ? 'Disetujui Owner: kode boleh diubah'
             : widget.dataLama
-                ? 'Kode terkunci'
+                ? (widget.bolehDisetujui ? 'Tekan untuk mengubah kode' : 'Kode terkunci (hanya Owner yang bisa mengubah)')
                 : 'Dibuat otomatis berurutan',
         suffixIcon: widget.dataLama
             ? IconButton(
@@ -1129,4 +1164,16 @@ class _KodeFieldState extends State<KodeField> {
       ),
     );
   }
+}
+
+/// Cara menggulir di seluruh aplikasi: tanpa scrollbar; halaman & tabel
+/// digulir dengan menekan lalu menarik, baik dengan jari maupun mouse.
+class GeserTarik extends MaterialScrollBehavior {
+  const GeserTarik();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => PointerDeviceKind.values.toSet();
+
+  @override
+  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) => child;
 }

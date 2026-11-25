@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdf/pdf.dart';
 import 'package:hibari_makmur/data/app_state.dart';
 import 'package:hibari_makmur/faktur/faktur_pdf.dart';
 import 'package:hibari_makmur/models/models.dart';
@@ -49,7 +50,7 @@ void main() {
     }
   });
 
-  test('Faktur rangkap: NCR 1 halaman, 3 lembar jadi 3 halaman', () async {
+  test('Faktur rangkap selalu 1 halaman (kertas NCR membuat 3 lapis)', () async {
     final s = AppState();
     final t = contohPenjualan(s);
     Future<int> jumlahHalaman(PengaturanFaktur cfg) async {
@@ -65,6 +66,26 @@ void main() {
     expect(await jumlahHalaman(PengaturanFaktur(ukuran: 'Continuous 1/2')), 1);
     expect(
         await jumlahHalaman(PengaturanFaktur(ukuran: 'Continuous 1/2', rangkap: 'NCR 3 ply', hitamPutih: true)), 1);
-    expect(await jumlahHalaman(PengaturanFaktur(ukuran: 'A5', rangkap: '3 lembar')), 3);
+    // Faktur selalu dicetak sekali (rangkap dibuat kertas NCR), termasuk nilai lama '3 lembar'.
+    expect(await jumlahHalaman(PengaturanFaktur(ukuran: 'A5', rangkap: '3 lembar')), 1);
+  });
+
+  test('Tata letak faktur mengikuti kertas yang dipilih di dialog printer', () async {
+    final s = AppState();
+    final t = contohPenjualan(s);
+    final d = DataFaktur(transaksi: t, penjualan: true, profil: s.profil, pengaturan: PengaturanFaktur(ukuran: 'A5'));
+    // Kertas printer biasa (A4 tanpa margin), continuous form, dan struk thermal.
+    for (final kertas in [
+      PdfPageFormat.a4.copyWith(marginLeft: 0, marginRight: 0, marginTop: 0, marginBottom: 0),
+      const PdfPageFormat(9.5 * PdfPageFormat.inch, 11 * PdfPageFormat.inch),
+      const PdfPageFormat(80 * PdfPageFormat.mm, 200 * PdfPageFormat.mm),
+      const PdfPageFormat(58 * PdfPageFormat.mm, 200 * PdfPageFormat.mm),
+    ]) {
+      final bytes = await buatFakturPdf(d, kertas: kertas);
+      expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+    }
+    // Kertas sempit = struk (tinggi mengikuti isi), kertas tanpa margin diberi margin.
+    expect(kertasDariPrinter(const PdfPageFormat(58 * PdfPageFormat.mm, 200 * PdfPageFormat.mm)).height, double.infinity);
+    expect(kertasDariPrinter(PdfPageFormat.a4.copyWith(marginLeft: 0)).marginLeft, greaterThan(0));
   });
 }

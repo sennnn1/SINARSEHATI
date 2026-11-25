@@ -69,7 +69,8 @@ void main() {
     tester.widget<ShellNav>(find.byType(ShellNav)).buka('Pengguna');
     await tester.pumpAndSettle();
 
-    final ubah = find.byTooltip('Ubah').first;
+    // Daftar dikelompokkan per role: Owner di atas, Admin di bawahnya.
+    final ubah = find.byTooltip('Ubah').last;
     await tester.ensureVisible(ubah);
     await tester.tap(ubah);
     await tester.pumpAndSettle();

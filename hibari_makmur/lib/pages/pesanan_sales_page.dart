@@ -6,7 +6,7 @@ import '../models/models.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
-import 'transaksi_page.dart' show TransaksiFormDialog;
+import 'transaksi_page.dart' show DetailTransaksiDialog, TransaksiFormDialog;
 
 /// Daftar Pesanan Salesman: pesanan yang diambil sales di lapangan dan
 /// diteruskan ke admin. Admin memproses pesanan menjadi penjualan (stok
@@ -177,6 +177,7 @@ class _PesananSalesPageState extends State<PesananSalesPage> {
                   kol('Item', angka: true),
                   kol('Total', angka: true),
                   kol('Status'),
+                  kol('No. Penjualan'),
                   kol('Aksi'),
                 ],
                 jumlah: data.length,
@@ -191,6 +192,8 @@ class _PesananSalesPageState extends State<PesananSalesPage> {
                     sel('${p.items.length}'),
                     sel(rupiah(p.total)),
                     DataCell(StatusBadge(p.status)),
+                    // Tekan nomor penjualan (PJ...) untuk langsung membuka fakturnya.
+                    p.kodePenjualan == null ? sel('-') : DataCell(LinkPenjualan(kode: p.kodePenjualan!)),
                     DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
                       AksiButton(
                         icon: Icons.visibility_outlined,
@@ -256,7 +259,56 @@ Future<void> prosesPesananDialog(BuildContext context, PesananSales p) async {
   if (hasil == null || !context.mounted) return;
   final err = await s.prosesPesanan(p, statusBayar: hasil.status, oleh: oleh, jatuhTempo: hasil.jatuhTempo);
   if (!context.mounted) return;
-  toast(context, err ?? 'Pesanan ${p.kode} dikirim sebagai penjualan ${p.kodePenjualan}', error: err != null);
+  final kode = p.kodePenjualan;
+  toast(
+    context,
+    err ?? 'Pesanan ${p.kode} dikirim sebagai penjualan $kode',
+    error: err != null,
+    aksi: err != null || kode == null
+        ? null
+        : SnackBarAction(label: 'Lihat $kode', textColor: Colors.white, onPressed: () => bukaPenjualan(context, kode)),
+  );
+}
+
+/// Membuka detail penjualan (faktur) dengan nomor [kode], mis. dari pesanan sales.
+void bukaPenjualan(BuildContext context, String kode) {
+  final t = AppScope.read(context).penjualan.where((t) => t.kode == kode).firstOrNull;
+  if (t == null) {
+    toast(context, 'Penjualan $kode belum termuat. Coba buka menu Penjualan.', error: true);
+    return;
+  }
+  showDialog(context: context, builder: (_) => DetailTransaksiDialog(t: t, penjualan: true));
+}
+
+/// Nomor penjualan yang bisa ditekan untuk membuka fakturnya.
+class LinkPenjualan extends StatelessWidget {
+  const LinkPenjualan({super.key, required this.kode});
+
+  final String kode;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: () => bukaPenjualan(context, kode),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(
+            kode,
+            style: const TextStyle(
+              color: AppColors.brand,
+              fontWeight: FontWeight.w600,
+              decoration: TextDecoration.underline,
+              decorationColor: AppColors.brand,
+            ),
+          ),
+          const SizedBox(width: 4),
+          const Icon(Icons.open_in_new_rounded, size: 15, color: AppColors.brand),
+        ]),
+      ),
+    );
+  }
 }
 
 Future<void> batalkanPesananDialog(BuildContext context, PesananSales p) async {
@@ -429,7 +481,7 @@ class DetailPesananDialog extends StatelessWidget {
               info('Sales', Text(p.sales, style: const TextStyle(fontWeight: FontWeight.w600))),
               info('Outlet', Text(p.daerah.isEmpty ? p.outlet : '${p.outlet} · ${p.daerah}')),
               if (p.kodeKunjungan != null) info('Kunjungan', Text(p.kodeKunjungan!)),
-              if (p.kodePenjualan != null) info('Penjualan', Text(p.kodePenjualan!)),
+              if (p.kodePenjualan != null) info('Penjualan', LinkPenjualan(kode: p.kodePenjualan!)),
               if (p.diprosesOleh != null && !p.baru) info('Diproses oleh', Text(p.diprosesOleh!)),
               if (p.catatan.isNotEmpty) info('Catatan', Text(p.catatan)),
               const SizedBox(height: 12),

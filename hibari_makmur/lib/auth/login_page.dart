@@ -38,7 +38,8 @@ class _LoginPageState extends State<LoginPage> {
     });
     try {
       // Kalau berhasil, AuthGate otomatis berpindah ke dashboard.
-      await AuthScope.read(context).login(_email.text, _password.text);
+      // Boleh ketik email lengkap atau ID sales (SLS01 -> sls01@sinarsehati.id).
+      await AuthScope.read(context).login(emailDariLogin(_email.text), _password.text);
     } on AuthGagal catch (e) {
       if (mounted) setState(() => _error = e.pesan);
     } finally {
@@ -78,9 +79,9 @@ class _LoginPageState extends State<LoginPage> {
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.next,
-                autofillHints: const [AutofillHints.email],
-                validator: validasiEmail,
-                decoration: authInput('Email', Icons.person_outline),
+                autofillHints: const [AutofillHints.username],
+                validator: validasiEmailAtauId,
+                decoration: authInput('Email atau ID Sales', Icons.person_outline),
               ),
               const SizedBox(height: 18),
               PasswordField(

@@ -11,6 +11,7 @@ import 'pages/kunjungan_sales_page.dart';
 import 'pages/laba_kotor_page.dart';
 import 'pages/laporan_pages.dart';
 import 'pages/laporan_retur_page.dart';
+import 'pages/penagihan_page.dart';
 import 'pages/pengaturan_page.dart';
 import 'pages/pengguna_page.dart';
 import 'pages/pesanan_pembelian_page.dart';
@@ -103,6 +104,7 @@ final menus = <MenuEntry>[
       section: 'SALES',
       roles: _adminSales),
   MenuEntry('Kunjungan Sales', Icons.pin_drop_outlined, () => const KunjunganSalesPage(), roles: _adminSales),
+  MenuEntry('Penagihan', Icons.payments_outlined, () => const PenagihanPage(), roles: _adminSales),
   MenuEntry('Pengguna', Icons.person_outline, () => const PenggunaPage(),
       section: 'PENGATURAN'),
   MenuEntry('Pengaturan', Icons.settings_outlined, () => const PengaturanPage(), roles: _admin),
@@ -215,9 +217,12 @@ class _HomeShellState extends State<HomeShell> {
                         children: [
                           for (final m in _menu)
                             if (_dibangun.contains(m.label))
+                              // Kunci di Positioned (anak langsung Stack): halaman yang
+                              // disiapkan belakangan bisa disisipkan di tengah daftar
+                              // tanpa membuat ulang halaman lain yang sedang terbuka.
                               Positioned.fill(
+                                key: ValueKey(m.label),
                                 child: _HalamanTetap(
-                                  key: ValueKey(m.label),
                                   state: state,
                                   aktif: m.label == _menu[_index].label,
                                   child: SingleChildScrollView(
@@ -275,7 +280,7 @@ class _BannerErrorSinkron extends StatelessWidget {
 /// (tidak digambar, animasinya berhenti) dan tidak ikut dibangun ulang ketika
 /// data berubah; perubahan yang tertunda diterapkan begitu halaman dibuka lagi.
 class _HalamanTetap extends StatefulWidget {
-  const _HalamanTetap({super.key, required this.state, required this.aktif, required this.child});
+  const _HalamanTetap({required this.state, required this.aktif, required this.child});
 
   final AppState state;
   final bool aktif;
@@ -357,7 +362,7 @@ class _PemicuTertunda extends ChangeNotifier {
   }
 }
 
-class Sidebar extends StatelessWidget {
+class Sidebar extends StatefulWidget {
   const Sidebar({super.key, required this.menus, required this.selected, required this.onSelect});
 
   final List<MenuEntry> menus;
@@ -365,22 +370,72 @@ class Sidebar extends StatelessWidget {
   final ValueChanged<int> onSelect;
 
   @override
+  State<Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends State<Sidebar> {
+  /// Kelompok menu yang sedang dilipat (disimpan statis supaya tetap sama
+  /// saat sidebar/drawer dibuka lagi).
+  static final Set<String> _dilipat = {};
+  final _gulir = ScrollController();
+
+  @override
+  void dispose() {
+    _gulir.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final menus = widget.menus;
+    final selected = widget.selected;
+    final onSelect = widget.onSelect;
     final children = <Widget>[];
     String? sectionTerakhir;
+    // Kelompok berisi menu yang sedang dibuka tidak pernah dilipat.
+    final sectionAktif = () {
+      String? sec;
+      for (var i = 0; i <= selected && i < menus.length; i++) {
+        sec = menus[i].section ?? sec;
+      }
+      return sec;
+    }();
     for (var i = 0; i < menus.length; i++) {
       final m = menus[i];
       if (m.section != null && m.section != sectionTerakhir) {
         sectionTerakhir = m.section;
+        final sec = m.section!;
+        final lipat = _dilipat.contains(sec) && sec != sectionAktif;
+        // Judul kelompok bisa ditekan untuk melipat / membuka menunya
+        // supaya daftar menu lebih pendek dan mudah digulir.
         children.add(Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 16, 6),
-          child: Text(m.section!,
-              style: const TextStyle(
-                  color: AppColors.sidebarSection,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2)),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: sec == sectionAktif
+                ? null
+                : () => setState(() => _dilipat.contains(sec) ? _dilipat.remove(sec) : _dilipat.add(sec)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 6, 6),
+              child: Row(children: [
+                Expanded(
+                  child: Text(sec,
+                      style: const TextStyle(
+                          color: AppColors.sidebarSection,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2)),
+                ),
+                if (sec != sectionAktif)
+                  Icon(lipat ? Icons.expand_more_rounded : Icons.expand_less_rounded,
+                      size: 18, color: AppColors.sidebarSection),
+              ]),
+            ),
+          ),
         ));
+      }
+      if (sectionTerakhir != null && _dilipat.contains(sectionTerakhir) && sectionTerakhir != sectionAktif) {
+        continue;
       }
       final aktif = i == selected;
       children.add(Padding(
@@ -453,11 +508,21 @@ class Sidebar extends StatelessWidget {
             color: Colors.white.withValues(alpha: 0.08),
           ),
           Expanded(
-            // Semua menu dibangun sekaligus (hanya ~20 item) supaya urutan menu
-            // yang panjang tetap lengkap tanpa harus digulir dulu.
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+            // Semua menu dibangun sekaligus (hanya ~20 item). Batang gulir emas
+            // selalu terlihat dan bisa ditarik supaya mudah menggulir menu.
+            child: RawScrollbar(
+              controller: _gulir,
+              thumbVisibility: true,
+              interactive: true,
+              thickness: 7,
+              radius: const Radius.circular(8),
+              thumbColor: AppColors.brandGold.withValues(alpha: 0.75),
+              padding: const EdgeInsets.only(right: 2, top: 6, bottom: 6),
+              child: SingleChildScrollView(
+                controller: _gulir,
+                padding: const EdgeInsets.only(bottom: 16, right: 6),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+              ),
             ),
           ),
           const _KartuPengguna(),

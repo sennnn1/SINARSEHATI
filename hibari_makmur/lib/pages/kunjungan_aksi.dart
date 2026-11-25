@@ -177,8 +177,7 @@ class _CheckInDialogState extends State<CheckInDialog> {
   String? error;
   bool menyimpan = false;
 
-  /// Foto wajib saat check-in: foto toko (kamera belakang) dan selfie sales.
-  Uint8List? fotoToko;
+  /// Foto wajib saat check-in: selfie sales (foto toko ada di Data Pelanggan).
   Uint8List? fotoSelfie;
   bool memotret = false;
 
@@ -198,7 +197,7 @@ class _CheckInDialogState extends State<CheckInDialog> {
     try {
       final f = await ambil(selfie: selfie);
       if (!mounted) return;
-      setState(() => selfie ? fotoSelfie = f : fotoToko = f);
+      setState(() => fotoSelfie = f);
     } on FotoGagal catch (e) {
       if (mounted) setState(() => error = e.pesan);
     } catch (e) {
@@ -230,7 +229,6 @@ class _CheckInDialogState extends State<CheckInDialog> {
     final kontak = _kontak(s);
     final tolak = AppState.cekLokasiCheckIn(kontak, gps.lokasi);
     if (tolak != null) return setState(() => error = tolak);
-    if (fotoToko == null) return setState(() => error = 'Ambil foto toko dulu.');
     if (fotoSelfie == null) return setState(() => error = 'Ambil foto selfie dulu.');
     setState(() {
       menyimpan = true;
@@ -244,7 +242,6 @@ class _CheckInDialogState extends State<CheckInDialog> {
       daerah: kontak?.daerah ?? s.rapikanDaerah(daerah.text),
       lokasi: gps.lokasi,
       catatan: catatan.text.trim(),
-      fotoToko: fotoToko,
       fotoSelfie: fotoSelfie,
     );
     if (!mounted) return;
@@ -333,27 +330,20 @@ class _CheckInDialogState extends State<CheckInDialog> {
               ]),
             ),
           const SizedBox(height: 16),
-          const Text('Foto wajib', style: TextStyle(fontWeight: FontWeight.w700)),
+          const Text('Foto selfie wajib', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
-          Row(children: [
-            Expanded(
-              child: _KotakFoto(
-                label: 'Foto Toko',
-                ikon: Icons.storefront_outlined,
-                foto: fotoToko,
-                onAmbil: memotret ? null : () => _foto(selfie: false),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _KotakFoto(
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              width: 200,
+              child: KotakFoto(
                 label: 'Foto Selfie',
                 ikon: Icons.face_outlined,
                 foto: fotoSelfie,
                 onAmbil: memotret ? null : () => _foto(selfie: true),
               ),
             ),
-          ]),
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: catatan,
@@ -365,9 +355,9 @@ class _CheckInDialogState extends State<CheckInDialog> {
   }
 }
 
-/// Kotak foto di form check-in: pratinjau + tombol ambil / ulangi.
-class _KotakFoto extends StatelessWidget {
-  const _KotakFoto({required this.label, required this.ikon, required this.foto, required this.onAmbil});
+/// Kotak foto di form: pratinjau + tombol ambil / ulangi.
+class KotakFoto extends StatelessWidget {
+  const KotakFoto({super.key, required this.label, required this.ikon, required this.foto, required this.onAmbil});
 
   final String label;
   final IconData ikon;
@@ -483,17 +473,13 @@ class FotoKunjunganDialog extends StatelessWidget {
     return AlertDialog(
       title: Text(k.outlet),
       content: SizedBox(
-        width: 560,
+        width: 360,
         child: SingleChildScrollView(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
             Text('${k.sales} · check-in ${tgl(k.checkIn)} ${jam(k.checkIn)} · ${k.kode}',
                 style: const TextStyle(color: AppColors.muted)),
             const SizedBox(height: 12),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: FotoKunjungan(path: k.fotoToko, label: 'Foto Toko')),
-              const SizedBox(width: 12),
-              Expanded(child: FotoKunjungan(path: k.fotoSelfie, label: 'Foto Selfie Sales')),
-            ]),
+            FotoKunjungan(path: k.fotoSelfie, label: 'Foto Selfie Sales'),
           ]),
         ),
       ),
@@ -846,6 +832,134 @@ class _KunjunganSayaCardState extends State<KunjunganSayaCard> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Foto toko seorang pelanggan (dari Data Pelanggan). Pelanggan lama tanpa
+/// foto memakai foto toko dari kunjungan terakhir kalau ada.
+class FotoTokoPelanggan extends StatefulWidget {
+  const FotoTokoPelanggan({super.key, required this.kontak});
+
+  final Kontak kontak;
+
+  @override
+  State<FotoTokoPelanggan> createState() => _FotoTokoPelangganState();
+}
+
+class _FotoTokoPelangganState extends State<FotoTokoPelanggan> {
+  late Future<Uint8List?> _foto = AppScope.read(context).unduhFotoToko(widget.kontak);
+  String? _path;
+
+  @override
+  Widget build(BuildContext context) {
+    AppScope.of(context);
+    if (_path != widget.kontak.fotoToko) {
+      _path = widget.kontak.fotoToko;
+      _foto = AppScope.read(context).unduhFotoToko(widget.kontak);
+    }
+    return AspectRatio(
+      aspectRatio: 4 / 3,
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(10)),
+        child: FutureBuilder<Uint8List?>(
+          future: _foto,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final f = snap.data;
+            if (snap.hasError || f == null) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.storefront_outlined, size: 40, color: AppColors.muted),
+                    const SizedBox(height: 6),
+                    Text(
+                      snap.hasError ? 'Foto tidak bisa dimuat' : 'Belum ada foto toko',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+                    ),
+                  ]),
+                ),
+              );
+            }
+            return InteractiveViewer(child: Image.memory(f, fit: BoxFit.cover, width: double.infinity));
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Dialog foto toko pelanggan; foto bisa diambil / diganti dari sini.
+class FotoTokoDialog extends StatefulWidget {
+  const FotoTokoDialog({super.key, required this.kontak});
+
+  final Kontak kontak;
+
+  @override
+  State<FotoTokoDialog> createState() => _FotoTokoDialogState();
+}
+
+class _FotoTokoDialogState extends State<FotoTokoDialog> {
+  bool menyimpan = false;
+  String? error;
+
+  Future<void> _ganti() async {
+    final s = AppScope.read(context);
+    final ambil = s.ambilFoto;
+    if (ambil == null) return setState(() => error = 'Kamera tidak tersedia di perangkat ini.');
+    setState(() {
+      menyimpan = true;
+      error = null;
+    });
+    try {
+      final f = await ambil(selfie: false);
+      final e = await s.simpanFotoToko(widget.kontak, f);
+      if (mounted) setState(() => error = e);
+    } on FotoGagal catch (e) {
+      if (mounted) setState(() => error = e.pesan);
+    } catch (e) {
+      if (mounted) setState(() => error = 'Foto tidak bisa diambil: $e');
+    }
+    if (mounted) setState(() => menyimpan = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = widget.kontak;
+    return AlertDialog(
+      title: Text('Foto Toko — ${k.nama}'),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            Text(
+              [k.kode, if (k.daerah.isNotEmpty) k.daerah, if (k.alamat.isNotEmpty) k.alamat].join(' · '),
+              style: const TextStyle(color: AppColors.muted),
+            ),
+            const SizedBox(height: 12),
+            FotoTokoPelanggan(kontak: k),
+            if (error != null) ...[
+              const SizedBox(height: 8),
+              Text(error!, style: const TextStyle(color: AppColors.red)),
+            ],
+          ]),
+        ),
+      ),
+      actions: [
+        OutlinedButton.icon(
+          onPressed: menyimpan ? null : _ganti,
+          icon: menyimpan
+              ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.photo_camera_outlined, size: 18),
+          label: Text(k.fotoToko == null ? 'Ambil Foto Toko' : 'Ganti Foto'),
+        ),
+        FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
+      ],
     );
   }
 }

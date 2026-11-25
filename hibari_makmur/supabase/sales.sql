@@ -344,10 +344,9 @@ begin
   if p_lat is null or p_lng is null then
     raise exception 'Lokasi GPS wajib untuk check-in. Izinkan akses lokasi lalu coba lagi.';
   end if;
-  -- Foto toko & selfie wajib, dan harus berada di folder milik akun ini.
-  if coalesce(p_foto_toko, '') not like auth.uid()::text || '/%' then
-    raise exception 'Foto toko wajib untuk check-in.';
-  end if;
+  -- Selfie wajib dan harus berada di folder milik akun ini. Foto toko tidak
+  -- lagi diambil saat check-in (ada di Data Pelanggan); parameternya tetap
+  -- ada supaya aplikasi lama masih bisa memanggil fungsi ini.
   if coalesce(p_foto_selfie, '') not like auth.uid()::text || '/%' then
     raise exception 'Foto selfie wajib untuk check-in.';
   end if;

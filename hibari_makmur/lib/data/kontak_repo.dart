@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/models.dart';
@@ -35,7 +37,24 @@ class KontakRepo {
         lat: (m['lat'] as num?)?.toDouble(),
         lng: (m['lng'] as num?)?.toDouble(),
         termin: (m['termin'] as int?) ?? 0,
+        fotoToko: m['foto_toko'] as String?,
       );
+
+  static const bucketFotoToko = 'foto-pelanggan';
+
+  /// Mengunggah foto toko pelanggan [kode] ke folder akun ini, lalu mencatat
+  /// lokasinya di kolom foto_toko. Mengembalikan lokasi file.
+  Future<String> unggahFotoToko(String kode, Uint8List data) async {
+    final waktu = DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[^0-9]'), '').substring(0, 14);
+    final path = '${_db.auth.currentUser!.id}/${kode}_$waktu.jpg';
+    await _db.storage
+        .from(bucketFotoToko)
+        .uploadBinary(path, data, fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true));
+    await _tabel.update({'foto_toko': path}).eq('kode', kode);
+    return path;
+  }
+
+  Future<Uint8List> unduhFotoToko(String path) => _db.storage.from(bucketFotoToko).download(path);
 
   /// Titik lokasi hanya ada di tabel pelanggan (supplier tidak punya kolomnya).
   Map<String, dynamic> _keMap(Kontak k) => {

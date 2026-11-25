@@ -33,6 +33,30 @@ create table if not exists public.pelanggan (
 -- Termin pembayaran bawaan (hari): 0 = Kontan, 30 / 60 = Kredit.
 alter table public.pelanggan add column if not exists termin smallint not null default 0 check (termin >= 0);
 
+-- Foto toko pelanggan (lokasi file di Storage, bucket privat foto-pelanggan,
+-- folder = id akun pengunggah). Wajib saat Sales mendaftarkan pelanggan baru
+-- dari aplikasi Android; Owner/Admin bisa menambah / mengganti di Data Pelanggan.
+alter table public.pelanggan add column if not exists foto_toko text;
+
+insert into storage.buckets (id, name, public)
+values ('foto-pelanggan', 'foto-pelanggan', false)
+on conflict (id) do nothing;
+
+-- Akun mana pun yang login boleh mengunggah ke foldernya sendiri; semua akun
+-- aktif boleh melihat foto toko.
+drop policy if exists "foto_pelanggan_unggah" on storage.objects;
+create policy "foto_pelanggan_unggah" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'foto-pelanggan' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "foto_pelanggan_ganti" on storage.objects;
+create policy "foto_pelanggan_ganti" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'foto-pelanggan' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "foto_pelanggan_baca" on storage.objects;
+create policy "foto_pelanggan_baca" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'foto-pelanggan' and auth.uid() is not null);
+
 create index if not exists pelanggan_daerah_idx on public.pelanggan (daerah);
 -- Sales hanya bisa check-in dalam radius 100 m dari titik lat/lng outlet.
 

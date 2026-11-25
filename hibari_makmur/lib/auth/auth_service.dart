@@ -72,6 +72,26 @@ class AuthScope extends InheritedNotifier<AuthService> {
 
 final _polaEmail = RegExp(r'^[\w.+-]+@[\w-]+(\.[\w-]+)+$');
 
+/// Domain email akun yang login dengan ID (mis. ID sales SLS01 menjadi
+/// sls01@sinarsehati.id). Akun dibuat di Supabase dengan email ini.
+const domainIdLogin = 'sinarsehati.id';
+
+final _polaId = RegExp(r'^[A-Za-z0-9._-]{3,40}$');
+
+/// Isian login boleh email lengkap atau ID singkat (mis. SLS01).
+String emailDariLogin(String input) {
+  final s = input.trim().toLowerCase();
+  return s.contains('@') ? s : '$s@$domainIdLogin';
+}
+
+String? validasiEmailAtauId(String? v) {
+  final s = (v ?? '').trim();
+  if (s.isEmpty) return 'Email atau ID wajib diisi';
+  if (s.contains('@')) return validasiEmail(s);
+  if (!_polaId.hasMatch(s)) return 'ID hanya huruf/angka, mis. SLS01';
+  return null;
+}
+
 String? validasiEmail(String? v) {
   final s = (v ?? '').trim();
   if (s.isEmpty) return 'Email wajib diisi';

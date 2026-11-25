@@ -25,6 +25,11 @@ class _TransaksiPageState extends State<TransaksiPage> {
   String status = 'Semua';
   String daerah = 'Semua Daerah';
 
+  /// Filter sales penjualan: semua, salah satu sales, atau penjualan langsung.
+  static const semuaSales = 'Semua Sales';
+  static const tanpaSales = 'Langsung (tanpa sales)';
+  String sales = semuaSales;
+
   bool get pj => widget.penjualan;
   String get belumLunas => pj ? 'Piutang' : 'Hutang';
 
@@ -41,14 +46,22 @@ class _TransaksiPageState extends State<TransaksiPage> {
     String daerahDari(Transaksi t) => s.daerahTransaksi(t, penjualan: pj);
     final daftarDaerah = {for (final t in semua) daerahDari(t)}.toList()..sort();
     if (daerah != 'Semua Daerah' && !daftarDaerah.contains(daerah)) daerah = 'Semua Daerah';
+    // Sales yang mengambil pesanan asal tiap penjualan.
+    final salesDari = {for (final t in semua) t.kode: pj ? s.salesPenjualan(t)?.nama : null};
+    final daftarSales = {for (final n in salesDari.values) ?n}.toList()..sort();
+    if (sales != semuaSales && sales != tanpaSales && !daftarSales.contains(sales)) sales = semuaSales;
     final data = semua
         .where(
           (t) =>
               (status == 'Semua' || t.status == status) &&
               (daerah == 'Semua Daerah' || daerahDari(t) == daerah) &&
+              (!pj ||
+                  sales == semuaSales ||
+                  (sales == tanpaSales ? salesDari[t.kode] == null : salesDari[t.kode] == sales)) &&
               (q.isEmpty ||
                   t.kode.toLowerCase().contains(q) ||
                   t.pihak.toLowerCase().contains(q) ||
+                  (pj && s.teksSalesPenjualan(t).toLowerCase().contains(q)) ||
                   daerahDari(t).toLowerCase().contains(q)),
         )
         .toList();
@@ -125,7 +138,7 @@ class _TransaksiPageState extends State<TransaksiPage> {
                 runSpacing: 12,
                 children: [
                   SearchBox(
-                    hint: pj ? 'Cari kode / pelanggan / daerah' : 'Cari kode / supplier / daerah',
+                    hint: pj ? 'Cari kode / pelanggan / sales / daerah' : 'Cari kode / supplier / daerah',
                     onChanged: (v) => setState(() => cari = v),
                   ),
                   FilterDropdown(
@@ -140,6 +153,13 @@ class _TransaksiPageState extends State<TransaksiPage> {
                     items: ['Semua Daerah', ...daftarDaerah],
                     onChanged: (v) => setState(() => daerah = v),
                   ),
+                  if (pj)
+                    FilterDropdown(
+                      width: 220,
+                      value: sales,
+                      items: [semuaSales, ...daftarSales, tanpaSales],
+                      onChanged: (v) => setState(() => sales = v),
+                    ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -150,6 +170,7 @@ class _TransaksiPageState extends State<TransaksiPage> {
                   kol('Tanggal'),
                   kol('Kode'),
                   kol(pj ? 'Pelanggan' : 'Supplier'),
+                  if (pj) kol('Sales'),
                   kol('Daerah'),
                   kol('Item', angka: true),
                   kol('Total', angka: true),
@@ -165,6 +186,9 @@ class _TransaksiPageState extends State<TransaksiPage> {
                       sel(tgl(t.tanggal)),
                       sel(t.kode),
                       sel(t.pihak),
+                      // Kode & nama sales dari pesanan asal; "Langsung" kalau dibuat admin.
+                      if (pj)
+                        sel(s.teksSalesPenjualan(t), color: salesDari[t.kode] == null ? AppColors.muted : null),
                       sel(daerahDari(t)),
                       sel('${t.items.length}'),
                       DataCell(
@@ -189,7 +213,8 @@ class _TransaksiPageState extends State<TransaksiPage> {
                                   ? 'Cetak ulang (dicetak ${tgl(t.dicetakPada!)})'
                                   : 'Cetak Faktur',
                               color: AppColors.brand,
-                              onPressed: () => bukaFaktur(context, t, penjualan: pj),
+                              // Cetak ulang langsung ke printer, tanpa halaman pengaturan.
+                              onPressed: () => _cetakUlang(context, t),
                             ),
                             AksiButton(
                               icon: Icons.visibility_outlined,
@@ -258,6 +283,14 @@ class _TransaksiPageState extends State<TransaksiPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _cetakUlang(BuildContext context, Transaksi t) async {
+    try {
+      await cetakFaktur(context, t, penjualan: pj);
+    } catch (e) {
+      if (context.mounted) toast(context, 'Faktur belum bisa dicetak: $e', error: true);
+    }
   }
 
   Future<void> _tambah(BuildContext context) async {
@@ -430,13 +463,13 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                 ..satuan = i.isi > 1 ? i.satuan : null
                 ..isi = i.isi
                 ..qty.text = '${i.qty}'
-                ..harga.text = (i.harga / i.isi).round().toString()
+                ..harga.text = teksRibuan(i.harga / i.isi)
                 ..diskon.text = i.diskon > 0 ? _teksAngka(i.diskon) : '',
             _BarisItem(),
           ]);
         if (pp.diskon > 0) {
           modeDiskon = 'Rp';
-          diskonFaktur.text = pp.diskon.round().toString();
+          diskonFaktur.text = teksRibuan(pp.diskon);
         }
       }
     }
@@ -466,9 +499,9 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     final total = subtotal - potongan;
     final bruto = rows.fold<double>(0, (a, r) => a + r.bruto);
     final hemat = bruto - total;
-    // Penjualan: harga jual tetap sesuai Data Barang (semua role); potongan
-    // lewat diskon per barang / diskon faktur sesuai program atau qty.
-    final bolehUbahHarga = !pj && AuthScope.of(context).bolehUbahBarang;
+    // Harga terisi otomatis dari Data Barang dan bisa diubah Owner/Admin;
+    // Sales tetap memakai harga jual dari Data Barang.
+    final bolehUbahHarga = AuthScope.of(context).bolehUbahBarang;
 
     return FormDialog(
       // Dengan database, nomor final dibuat saat disimpan (bisa beda kalau ada
@@ -592,8 +625,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                   Expanded(
                     child: Text(
                       pj
-                          ? 'Harga jual tetap sesuai Data Barang. Potongan harga diisi lewat Disc % '
-                              'atau Diskon Faktur sesuai program / jumlah pembelian.'
+                          ? 'Harga mengikuti harga jual di Data Barang dan tidak dapat diubah oleh Sales.'
                           : 'Harga mengikuti harga beli di data barang.',
                       style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
                     ),
@@ -628,7 +660,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                   width: lebar(240),
                   child: TextField(
                     controller: diskonFaktur,
-                    inputFormatters: modeDiskon == '%' ? _formatPersen : hanyaAngka,
+                    inputFormatters: modeDiskon == '%' ? _formatPersen : formatRupiah,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
                       labelText: 'Diskon Faktur',
@@ -723,7 +755,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
         r.kode = b.kode;
         r.satuan = b.satuan;
         r.isi = 1;
-        r.harga.text = (pj ? b.hargaJual : b.hargaBeli).round().toString();
+        r.harga.text = teksRibuan(pj ? b.hargaJual : b.hargaBeli);
         if (identical(r, rows.last)) rows.add(_BarisItem());
       }),
       fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
@@ -783,7 +815,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     final harga = TextField(
       controller: r.harga,
       readOnly: !bolehUbahHarga,
-      inputFormatters: hanyaAngka,
+      inputFormatters: formatRupiah,
       keyboardType: TextInputType.number,
       decoration: InputDecoration(
         labelText: b == null ? 'Harga' : 'Harga / ${b.satuan}',
@@ -918,7 +950,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
   }
 
   Future<void> _simpan(AppState s, String kode, {bool cetak = true}) async {
-    final bolehUbahHarga = !pj && AuthScope.read(context).bolehUbahBarang;
+    final bolehUbahHarga = AuthScope.read(context).bolehUbahBarang;
     String? err;
     final items = <ItemTransaksi>[];
     if (adaPembayaran && status != 'Lunas' && jatuhTempo.isBefore(tanggal)) {
@@ -1161,6 +1193,7 @@ class DetailTransaksiDialog extends StatelessWidget {
             children: [
               info('Tanggal', Text(tglBulan(t.tanggal))),
               info(penjualan ? 'Pelanggan' : 'Supplier', Text(t.pihak)),
+              if (penjualan) info('Sales', Text(AppScope.read(context).teksSalesPenjualan(t))),
               info('Daerah', Text(AppScope.read(context).daerahTransaksi(t, penjualan: penjualan))),
               info('Status', StatusBadge(t.status)),
               if (t.jatuhTempo != null && !t.lunas)
@@ -1239,9 +1272,16 @@ class DetailTransaksiDialog extends StatelessWidget {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
         FilledButton.icon(
-          onPressed: () {
-            Navigator.pop(context);
-            bukaFaktur(context, t, penjualan: penjualan);
+          onPressed: () async {
+            // Konteks navigator tetap hidup setelah dialog detail ditutup.
+            final nav = Navigator.of(context);
+            final ctx = nav.context;
+            nav.pop();
+            try {
+              await cetakFaktur(ctx, t, penjualan: penjualan);
+            } catch (e) {
+              if (ctx.mounted) toast(ctx, 'Faktur belum bisa dicetak: $e', error: true);
+            }
           },
           icon: const Icon(Icons.print_outlined, size: 18),
           label: const Text('Cetak Faktur'),

@@ -61,31 +61,39 @@ PdfPageFormat formatKertas(String ukuran) => switch (ukuran) {
   ),
 };
 
-/// Membuat file PDF faktur.
-Future<Uint8List> buatFakturPdf(DataFaktur d) async {
+/// Ukuran kertas dari dialog printer, disesuaikan untuk faktur: kertas
+/// tanpa margin diberi margin secukupnya.
+PdfPageFormat kertasDariPrinter(PdfPageFormat f) {
+  if (f.width < 90 * _mm) {
+    // Printer struk / thermal: tinggi mengikuti isi.
+    return PdfPageFormat(f.width, double.infinity, marginAll: f.width < 65 * _mm ? 3 * _mm : 4 * _mm);
+  }
+  return f.marginLeft >= 5 * _mm
+      ? f
+      : f.copyWith(marginLeft: 10 * _mm, marginRight: 10 * _mm, marginTop: 10 * _mm, marginBottom: 10 * _mm);
+}
+
+/// Membuat file PDF faktur. [kertas] = ukuran kertas yang dipilih di dialog
+/// printer; tata letak otomatis menyesuaikan (kertas sempit = model struk).
+/// Tanpa [kertas], memakai ukuran di pengaturan faktur.
+Future<Uint8List> buatFakturPdf(DataFaktur d, {PdfPageFormat? kertas}) async {
   final cfg = d.pengaturan;
   final logo = cfg.tampilkanLogo && !cfg.hitamPutih ? await rootBundle.loadString('assets/logo.svg') : null;
   final doc = pw.Document(title: 'Faktur ${d.transaksi.kode}', author: d.profil.nama);
-  final format = formatKertas(cfg.ukuran);
-  if (cfg.struk) {
+  final format = kertas == null ? formatKertas(cfg.ukuran) : kertasDariPrinter(kertas);
+  final struk = kertas == null ? cfg.struk : format.width < 90 * _mm;
+  if (struk) {
     doc.addPage(pw.Page(pageFormat: format, build: (_) => _struk(d, logo, format)));
     return doc.save();
   }
 
-  // Label lembar di kaki halaman.
-  final labels = <String?>[];
-  switch (cfg.rangkap) {
-    case 'NCR 3 ply':
-      labels.add(
-        [for (var i = 0; i < 3; i++) '${PengaturanFaktur.warnaNcr[i]}: ${cfg.labelLembar[i]}'].join('   |   '),
-      );
-    case '3 lembar':
-      for (var i = 0; i < 3; i++) {
-        labels.add('Lembar ${i + 1}: ${cfg.labelLembar[i]}');
-      }
-    default:
-      labels.add(null);
-  }
+  // Faktur dicetak sekali; rangkap 3 dibuat kertas NCR di printer dot
+  // matrix. Kaki faktur hanya memberi keterangan peruntukan tiap lapis.
+  final labels = <String?>[
+    cfg.rangkap == 'Tidak'
+        ? null
+        : [for (var i = 0; i < 3; i++) '${PengaturanFaktur.warnaNcr[i]}: ${cfg.labelLembar[i]}'].join('   |   '),
+  ];
 
   final abu = cfg.hitamPutih ? PdfColors.black : _abu;
   for (final label in labels) {
@@ -120,34 +128,35 @@ List<pw.Widget> _lembar(DataFaktur d, String? logo, PdfPageFormat f) {
   final disc = t.items.any((i) => i.diskon > 0);
   final adaIsi = t.items.any((i) => i.isi > 1);
   const kiri = pw.Alignment.centerLeft, kanan = pw.Alignment.centerRight;
-  final kolom = <({String judul, pw.TableColumnWidth lebar, pw.Alignment rata, String Function(int, ItemTransaksi) isi})>[
-    (judul: 'No', lebar: const pw.FixedColumnWidth(22), rata: pw.Alignment.center, isi: (i, _) => '${i + 1}'),
-    (judul: 'Kode', lebar: const pw.FixedColumnWidth(54), rata: kiri, isi: (_, it) => it.kodeBarang),
-    (judul: 'Nama Barang', lebar: const pw.FlexColumnWidth(3), rata: kiri, isi: (_, it) => it.namaBarang),
-    (judul: 'Qty', lebar: const pw.FixedColumnWidth(30), rata: kanan, isi: (_, it) => angka(it.qty)),
-    (judul: 'Satuan', lebar: const pw.FixedColumnWidth(42), rata: kiri, isi: (_, it) => it.satuan),
-    if (adaIsi)
-      (
-        judul: 'Isi',
-        lebar: const pw.FixedColumnWidth(52),
-        rata: kanan,
-        isi: (_, it) => it.isi > 1 ? '${angka(it.qtyDasar)} ${it.satuanDasar}' : '-',
-      ),
-    (
-      judul: adaIsi ? 'Harga Satuan' : 'Harga',
-      lebar: const pw.FlexColumnWidth(1.3),
-      rata: kanan,
-      isi: (_, it) => angka(it.hargaDasar),
-    ),
-    if (disc)
-      (
-        judul: 'Disc',
-        lebar: const pw.FixedColumnWidth(34),
-        rata: kanan,
-        isi: (_, it) => it.diskon > 0 ? persen(it.diskon) : '-',
-      ),
-    (judul: 'Jumlah', lebar: const pw.FlexColumnWidth(1.5), rata: kanan, isi: (_, it) => angka(it.subtotal)),
-  ];
+  final kolom =
+      <({String judul, pw.TableColumnWidth lebar, pw.Alignment rata, String Function(int, ItemTransaksi) isi})>[
+        (judul: 'No', lebar: const pw.FixedColumnWidth(22), rata: pw.Alignment.center, isi: (i, _) => '${i + 1}'),
+        (judul: 'Kode', lebar: const pw.FixedColumnWidth(54), rata: kiri, isi: (_, it) => it.kodeBarang),
+        (judul: 'Nama Barang', lebar: const pw.FlexColumnWidth(3), rata: kiri, isi: (_, it) => it.namaBarang),
+        (judul: 'Qty', lebar: const pw.FixedColumnWidth(30), rata: kanan, isi: (_, it) => angka(it.qty)),
+        (judul: 'Satuan', lebar: const pw.FixedColumnWidth(42), rata: kiri, isi: (_, it) => it.satuan),
+        if (adaIsi)
+          (
+            judul: 'Isi',
+            lebar: const pw.FixedColumnWidth(52),
+            rata: kanan,
+            isi: (_, it) => it.isi > 1 ? '${angka(it.qtyDasar)} ${it.satuanDasar}' : '-',
+          ),
+        (
+          judul: adaIsi ? 'Harga Satuan' : 'Harga',
+          lebar: const pw.FlexColumnWidth(1.3),
+          rata: kanan,
+          isi: (_, it) => angka(it.hargaDasar),
+        ),
+        if (disc)
+          (
+            judul: 'Disc',
+            lebar: const pw.FixedColumnWidth(34),
+            rata: kanan,
+            isi: (_, it) => it.diskon > 0 ? persen(it.diskon) : '-',
+          ),
+        (judul: 'Jumlah', lebar: const pw.FlexColumnWidth(1.5), rata: kanan, isi: (_, it) => angka(it.subtotal)),
+      ];
   final kecil = f.availableWidth < 140 * _mm; // A5
   final fs = kecil ? 8.0 : 9.5;
   final cfg = d.pengaturan;
@@ -487,7 +496,7 @@ pw.Widget _struk(DataFaktur d, String? logo, PdfPageFormat f) {
         baris(
           // Mis. "1 Dus (36 Bh) x 23.500"
           '  ${angka(it.qty)} ${it.satuan}${it.isi > 1 ? ' (${angka(it.qtyDasar)} ${it.satuanDasar})' : ''}'
-              ' x ${angka(it.hargaDasar)}${it.diskon > 0 ? ' -${persen(it.diskon)}' : ''}',
+          ' x ${angka(it.hargaDasar)}${it.diskon > 0 ? ' -${persen(it.diskon)}' : ''}',
           angka(it.subtotal),
         ),
       ],

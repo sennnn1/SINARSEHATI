@@ -56,6 +56,10 @@ class AppState extends ChangeNotifier {
   final List<MutasiStok> mutasi = [];
   final List<Kunjungan> kunjungan = [];
   final List<PesananSales> pesananSales = [];
+
+  /// Tagihan piutang dari sales (menu Penagihan).
+  final List<Penagihan> penagihan = [];
+  String? errorPenagihan;
   final List<PesananPembelian> pesananPembelian = [];
   final List<Salesman> salesman = [];
   final List<Biaya> biaya = [];
@@ -136,6 +140,17 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       errorSales = 'Data kunjungan & pesanan sales belum bisa dimuat. ${pesanErrorSales(e)}';
       debugPrint(errorSales);
+    }
+    // Penagihan dimuat terpisah: tabelnya bisa belum ada di database lama.
+    try {
+      final tg = await r.semuaPenagihan();
+      penagihan
+        ..clear()
+        ..addAll(tg);
+      errorPenagihan = null;
+    } catch (e) {
+      errorPenagihan = 'Data penagihan belum bisa dimuat. ${pesanErrorSales(e)}';
+      debugPrint(errorPenagihan);
     }
     // Dimuat terpisah supaya daftar salesman tetap tampil walau kunjungan gagal dimuat.
     try {
@@ -327,11 +342,6 @@ class AppState extends ChangeNotifier {
     if (r != null) _tangkapError(aksi(r));
   }
 
-  void _sinkronKontak(bool isSupplier, Future<void> Function(KontakRepo r) aksi) {
-    final r = isSupplier ? supplierRepo : pelangganRepo;
-    if (r != null) _tangkapError(aksi(r));
-  }
-
   void _tangkapError(Future<void> f) {
     f.catchError((Object e) {
       errorSinkron = 'Perubahan terakhir gagal disimpan ke Supabase: ${pesanErrorDb(e)}';
@@ -474,7 +484,9 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------ Supplier/Pelanggan
-  void simpanKontak(bool isSupplier, Kontak k, {String? kodeLama}) {
+  /// Menyimpan pelanggan / supplier. [fotoToko] (khusus pelanggan) diunggah
+  /// setelah datanya tersimpan.
+  void simpanKontak(bool isSupplier, Kontak k, {String? kodeLama, Uint8List? fotoToko}) {
     final list = isSupplier ? supplier : pelanggan;
     final i = list.indexWhere((e) => e.kode == (kodeLama ?? k.kode));
     if (i >= 0) {
@@ -482,14 +494,69 @@ class AppState extends ChangeNotifier {
     } else {
       list.add(k);
     }
-    _sinkronKontak(isSupplier, (r) => r.simpan(k, kodeLama: kodeLama));
+    final r = isSupplier ? supplierRepo : pelangganRepo;
+    if (r == null) {
+      if (fotoToko != null) simpanFotoToko(k, fotoToko);
+    } else {
+      _tangkapError(() async {
+        await r.simpan(k, kodeLama: kodeLama);
+        if (fotoToko != null) {
+          k.fotoToko = await r.unggahFotoToko(k.kode, fotoToko);
+          notifyListeners();
+        }
+      }());
+    }
     notifyListeners();
   }
 
-  void hapusKontak(bool isSupplier, String kode) {
-    (isSupplier ? supplier : pelanggan).removeWhere((e) => e.kode == kode);
-    _sinkronKontak(isSupplier, (r) => r.hapus(kode));
+  /// Alasan supplier / pelanggan [k] tidak boleh dihapus: sudah dipakai di
+  /// transaksi, pesanan, atau kunjungan (riwayatnya harus tetap utuh). Null
+  /// kalau boleh dihapus.
+  String? alasanTidakBisaDihapus(bool isSupplier, Kontak k) {
+    final bagian = <String>[];
+    void cek(int n, String nama) {
+      if (n > 0) bagian.add('$n $nama');
+    }
+
+    if (isSupplier) {
+      cek(pembelian.where((t) => t.pihak == k.nama).length, 'pembelian');
+      cek(pesananPembelian.where((p) => p.supplier == k.nama).length, 'pesanan pembelian');
+    } else {
+      cek(penjualan.where((t) => t.pihak == k.nama).length, 'penjualan');
+      cek(pesananSales.where((p) => p.outlet == k.nama).length, 'pesanan sales');
+      cek(kunjungan.where((e) => e.outlet == k.nama).length, 'kunjungan');
+    }
+    if (bagian.isEmpty) return null;
+    return '${k.nama} tidak bisa dihapus karena sudah dipakai di ${bagian.join(', ')}. '
+        'Riwayat transaksi harus tetap punya data ${isSupplier ? 'supplier' : 'pelanggan'}-nya.';
+  }
+
+  /// Menghapus supplier / pelanggan. Data baru hilang dari daftar setelah
+  /// database berhasil menghapusnya. Mengembalikan pesan error atau null.
+  Future<String?> hapusKontak(bool isSupplier, String kode) async {
+    final list = isSupplier ? supplier : pelanggan;
+    final k = list.where((e) => e.kode == kode).firstOrNull;
+    if (k == null) return null;
+    final alasan = alasanTidakBisaDihapus(isSupplier, k);
+    if (alasan != null) return alasan;
+    final r = isSupplier ? supplierRepo : pelangganRepo;
+    if (r != null) {
+      try {
+        await r.hapus(kode);
+      } catch (e) {
+        return '${k.nama} tidak bisa dihapus. ${pesanErrorDb(e)}';
+      }
+    }
+    list.removeWhere((e) => e.kode == kode);
+    // Barang yang supplier utamanya dihapus menjadi tanpa supplier utama
+    // (database: ON DELETE SET NULL).
+    if (isSupplier) {
+      for (final b in barang) {
+        if (b.kodeSupplier == kode) b.kodeSupplier = null;
+      }
+    }
     notifyListeners();
+    return null;
   }
 
   // -------------------------------------------------------------- Transaksi
@@ -782,10 +849,8 @@ class AppState extends ChangeNotifier {
     String daerah = '',
     Koordinat? lokasi,
     String catatan = '',
-    Uint8List? fotoToko,
     Uint8List? fotoSelfie,
   }) async {
-    if (fotoToko == null) return 'Ambil foto toko dulu sebelum check-in.';
     if (fotoSelfie == null) return 'Ambil foto selfie dulu sebelum check-in.';
     final aktif = kunjunganAktif(sales);
     if (aktif != null) return 'Anda masih punya kunjungan yang belum check-out (${aktif.kode}).';
@@ -806,7 +871,6 @@ class AppState extends ChangeNotifier {
           lat: lokasi!.lat,
           lng: lokasi.lng,
           catatan: catatan,
-          fotoToko: fotoToko,
           fotoSelfie: fotoSelfie,
         );
       } catch (e) {
@@ -827,13 +891,11 @@ class AppState extends ChangeNotifier {
     }
     final kodeBaru = _kodeBerikut('KJ', kunjungan.map((e) => e.kode), 5);
     // Mode demo: foto disimpan di memori saja.
-    fotoDemo['$kodeBaru/toko'] = fotoToko;
     fotoDemo['$kodeBaru/selfie'] = fotoSelfie;
     kunjungan.insert(
       0,
       Kunjungan(
         kode: kodeBaru,
-        fotoToko: '$kodeBaru/toko',
         fotoSelfie: '$kodeBaru/selfie',
         sales: sales,
         outlet: terdaftar?.nama ?? outlet.trim(),
@@ -858,6 +920,151 @@ class AppState extends ChangeNotifier {
     final r = salesRepo;
     if (r == null) return null;
     return r.unduhFoto(path);
+  }
+
+  // -------------------------------------------------------------- Sales penjualan
+  /// Sales yang mengambil pesanan asal penjualan [t] (kode & nama salesman).
+  /// Null kalau penjualan dibuat langsung oleh admin (bukan dari pesanan sales).
+  ({String kode, String nama})? salesPenjualan(Transaksi t) {
+    final p = pesananSales
+        .where((p) => (t.kodePesanan != null && p.kode == t.kodePesanan) || p.kodePenjualan == t.kode)
+        .firstOrNull;
+    if (p == null) return null;
+    final sm = salesman.where((e) => e.nama == p.sales).firstOrNull;
+    return (kode: sm?.kode ?? '-', nama: p.sales);
+  }
+
+  /// "SLS001 · Rina Lestari", atau "Langsung" untuk penjualan tanpa sales.
+  String teksSalesPenjualan(Transaksi t) {
+    final x = salesPenjualan(t);
+    if (x == null) return 'Langsung';
+    return x.kode == '-' ? x.nama : '${x.kode} · ${x.nama}';
+  }
+
+  // -------------------------------------------------------------- Penagihan
+  /// Tagihan untuk faktur [kodePenjualan], terbaru dulu.
+  List<Penagihan> tagihanFaktur(String kodePenjualan) =>
+      penagihan.where((p) => p.kodePenjualan == kodePenjualan).toList();
+
+  /// Sisa piutang faktur [t] yang belum ditagih: total - tagihan yang belum
+  /// ditolak (yang masih menunggu ikut dihitung supaya tidak ditagih dua kali).
+  double sisaTagihan(Transaksi t) {
+    if (t.lunas) return 0;
+    final tertagih = tagihanFaktur(t.kode).where((p) => p.status != 'Ditolak').fold<double>(0, (a, p) => a + p.jumlah);
+    final sisa = t.total - tertagih;
+    return sisa < 0 ? 0 : sisa;
+  }
+
+  /// Sisa piutang faktur [t] setelah dikurangi tagihan yang sudah disetujui.
+  double sisaPiutang(Transaksi t) {
+    if (t.lunas) return 0;
+    final masuk = tagihanFaktur(t.kode).where((p) => p.disetujui).fold<double>(0, (a, p) => a + p.jumlah);
+    final sisa = t.total - masuk;
+    return sisa < 0 ? 0 : sisa;
+  }
+
+  /// Faktur penjualan yang masih bisa ditagih.
+  List<Transaksi> get fakturBelumLunas => [for (final t in penjualan) if (!t.lunas && sisaTagihan(t) > 0.5) t];
+
+  /// Mencatat tagihan. [admin] true: dicatat Owner/Admin, langsung disetujui.
+  Future<String?> catatPenagihan({
+    required Transaksi t,
+    required double jumlah,
+    required String sales,
+    required bool admin,
+    String metode = 'Tunai',
+    String catatan = '',
+  }) async {
+    if (t.lunas) return 'Faktur ${t.kode} sudah lunas.';
+    if (jumlah <= 0) return 'Jumlah tagihan harus lebih dari 0.';
+    final sisa = sisaTagihan(t);
+    if (jumlah > sisa + 0.5) return 'Jumlah melebihi sisa tagihan (${rupiah(sisa)}).';
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        await r.catatPenagihan(t.kode, jumlah, metode, catatan);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+      await muatSalesDariSupabase();
+      await muatTransaksiDariSupabase();
+      return null;
+    }
+    final p = Penagihan(
+      kode: _kodeBerikut('TG', penagihan.map((e) => e.kode), 5),
+      kodePenjualan: t.kode,
+      sales: admin ? '-' : sales,
+      tanggal: DateTime.now(),
+      jumlah: jumlah,
+      metode: metode,
+      catatan: catatan,
+      status: admin ? 'Disetujui' : 'Menunggu',
+      diperiksaPada: admin ? DateTime.now() : null,
+    );
+    penagihan.insert(0, p);
+    if (admin) _cekLunas(t);
+    notifyListeners();
+    return null;
+  }
+
+  /// Owner/Admin menerima ([setuju]) atau menolak tagihan yang menunggu.
+  Future<String?> periksaPenagihan(Penagihan p, bool setuju) async {
+    if (!p.menunggu) return 'Tagihan ${p.kode} sudah diperiksa.';
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        await r.periksaPenagihan(p.kode, setuju);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+      await muatSalesDariSupabase();
+      await muatTransaksiDariSupabase();
+      return null;
+    }
+    p
+      ..status = setuju ? 'Disetujui' : 'Ditolak'
+      ..diperiksaPada = DateTime.now();
+    final t = penjualan.where((e) => e.kode == p.kodePenjualan).firstOrNull;
+    if (setuju && t != null) _cekLunas(t);
+    notifyListeners();
+    return null;
+  }
+
+  void _cekLunas(Transaksi t) {
+    if (!t.lunas && sisaPiutang(t) <= 0.5) t.status = 'Lunas';
+  }
+
+  /// Menyimpan foto toko pelanggan [k]. Mengembalikan pesan error atau null.
+  Future<String?> simpanFotoToko(Kontak k, Uint8List foto) async {
+    final r = pelangganRepo;
+    if (r == null) {
+      final path = 'pelanggan/${k.kode}/${DateTime.now().microsecondsSinceEpoch}';
+      fotoDemo[path] = foto;
+      k.fotoToko = path;
+      notifyListeners();
+      return null;
+    }
+    try {
+      k.fotoToko = await r.unggahFotoToko(k.kode, foto);
+    } catch (e) {
+      return 'Foto toko gagal disimpan: ${pesanErrorDb(e)}';
+    }
+    notifyListeners();
+    return null;
+  }
+
+  /// Foto toko pelanggan [k]. Pelanggan lama tanpa foto memakai foto toko dari
+  /// kunjungan terakhir (saat check-in dulu masih memotret toko).
+  Future<Uint8List?> unduhFotoToko(Kontak k) async {
+    final path = k.fotoToko;
+    if (path != null) {
+      final demo = fotoDemo[path];
+      if (demo != null) return demo;
+      final r = pelangganRepo;
+      return r?.unduhFotoToko(path);
+    }
+    final lama = kunjungan.where((e) => e.outlet == k.nama && e.fotoToko != null).firstOrNull;
+    return lama == null ? null : unduhFotoKunjungan(lama.fotoToko!);
   }
 
   Future<String?> checkOut(Kunjungan k, {Koordinat? lokasi, String catatan = ''}) async {

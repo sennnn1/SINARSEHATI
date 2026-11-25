@@ -8,6 +8,7 @@ import '../models/models.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
+import '../widgets/peta_kunjungan.dart';
 import 'kunjungan_aksi.dart';
 
 String _koordinat(double? lat, double? lng) =>
@@ -82,6 +83,15 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
           title: 'Kunjungan Sales',
           subtitle: 'Pantau kehadiran, durasi, lokasi GPS, dan aktivitas sales di outlet',
           actions: [
+            // Peta lokasi check-in semua kunjungan dalam filter, dibuka saat ditekan.
+            OutlinedButton.icon(
+              onPressed: () => showDialog(
+                context: context,
+                builder: (_) => _PetaDialog(kunjungan: data),
+              ),
+              icon: const Icon(Icons.map_outlined, size: 18),
+              label: const Text('Peta'),
+            ),
             UnduhExcelButton(
               onPressed: () => unduhExcel(
                 context,
@@ -220,7 +230,7 @@ class _KunjunganSalesPageState extends State<KunjunganSalesPage> {
                       sel('${i + 1}'),
                       sel(tgl(k.checkIn)),
                       sel(k.sales),
-                      // Tekan nama toko untuk melihat foto toko & selfie sales saat check-in.
+                      // Tekan nama toko untuk melihat foto selfie sales saat check-in.
                       DataCell(
                         Row(mainAxisSize: MainAxisSize.min, children: [
                           Icon(
@@ -391,11 +401,9 @@ class DetailKunjunganDialog extends StatelessWidget {
               info('Durasi', Text(teksDurasi(k.durasi))),
               info('Status', StatusBadge(k.status)),
               const SizedBox(height: 12),
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: FotoKunjungan(path: k.fotoToko, label: 'Foto Toko')),
-                const SizedBox(width: 12),
-                Expanded(child: FotoKunjungan(path: k.fotoSelfie, label: 'Foto Selfie')),
-              ]),
+              _PetaLipat(k: k),
+              const SizedBox(height: 12),
+              SizedBox(width: 260, child: FotoKunjungan(path: k.fotoSelfie, label: 'Foto Selfie')),
               if (peringatan.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Container(
@@ -470,5 +478,66 @@ class DetailKunjunganDialog extends StatelessWidget {
         FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
       ],
     );
+  }
+}
+
+/// Dialog peta semua kunjungan dalam filter. Tekan titik untuk detailnya.
+class _PetaDialog extends StatelessWidget {
+  const _PetaDialog({required this.kunjungan});
+
+  final List<Kunjungan> kunjungan;
+
+  @override
+  Widget build(BuildContext context) {
+    final tinggi = (MediaQuery.sizeOf(context).height * 0.6).clamp(260.0, 560.0);
+    return AlertDialog(
+      title: const Text('Peta Kunjungan'),
+      content: SizedBox(
+        width: 900,
+        child: PetaKunjungan(
+          kunjungan: kunjungan,
+          tinggi: tinggi,
+          onTap: (k) => showDialog(context: context, builder: (_) => DetailKunjunganDialog(k: k)),
+        ),
+      ),
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup'))],
+    );
+  }
+}
+
+/// Peta satu kunjungan di detail, baru tampil setelah tombol Lihat Peta ditekan.
+class _PetaLipat extends StatefulWidget {
+  const _PetaLipat({required this.k});
+
+  final Kunjungan k;
+
+  @override
+  State<_PetaLipat> createState() => _PetaLipatState();
+}
+
+class _PetaLipatState extends State<_PetaLipat> {
+  bool buka = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = widget.k;
+    if (!k.adaGps) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          onPressed: () => setState(() => buka = !buka),
+          icon: Icon(buka ? Icons.expand_less_rounded : Icons.map_outlined, size: 18),
+          label: Text(buka ? 'Tutup Peta' : 'Lihat Peta'),
+        ),
+      ),
+      if (buka) ...[
+        const SizedBox(height: 8),
+        PetaSatuKunjungan(
+          k: k,
+          outlet: AppScope.read(context).pelanggan.where((p) => p.nama == k.outlet).firstOrNull,
+        ),
+      ],
+    ]);
   }
 }
