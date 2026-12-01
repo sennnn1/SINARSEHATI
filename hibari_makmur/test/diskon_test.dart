@@ -141,16 +141,16 @@ void main() {
     expect(find.text('Tambah Barang'), findsNothing);
     expect(find.text('Sesuaikan'), findsNothing);
     expect(find.byTooltip('Ubah data barang'), findsNothing);
+    // Sales tidak membuat transaksi penjualan (pesanannya diproses Admin).
+    expect(find.descendant(of: find.byType(Sidebar), matching: find.text('Penjualan')), findsNothing);
+    expect(state.penjualan, isEmpty);
+  });
 
-    final b = state.barang.firstWhere((e) => e.stok > 5 && e.hargaJual > 0);
-    await _isiFormPenjualan(tester, b);
-    final harga = tester.widget<TextField>(find.widgetWithText(TextField, 'Harga / ${b.satuan}').first);
-    expect(harga.readOnly, isTrue);
-    await tester.enterText(find.widgetWithText(TextField, 'Disc %').first, '5');
-    await tester.tap(find.text('Simpan & Cetak'));
+  testWidgets('Admin: stok hanya dilihat, penyesuaian stok khusus Pemilik', (tester) async {
+    await _bukaApp(tester, 'admin@sinarsehati.id');
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Stok Barang');
     await tester.pumpAndSettle();
-    final it = state.penjualan.single.items.single;
-    expect(it.harga, b.hargaJual);
-    expect(it.diskon, 5);
+    expect(find.text('Sesuaikan'), findsNothing);
+    expect(find.text('Tambah Barang'), findsNothing);
   });
 }

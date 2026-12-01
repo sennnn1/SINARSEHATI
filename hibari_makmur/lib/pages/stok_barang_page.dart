@@ -23,8 +23,9 @@ class _StokBarangPageState extends State<StokBarangPage> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    // Sales hanya boleh melihat stok (tanpa tambah, sesuaikan, atau ubah barang).
-    final bolehUbah = AuthScope.of(context).bolehUbahBarang;
+    // Menyesuaikan stok (stock opname) & menambah barang hanya Pemilik (use case);
+    // Admin dan Sales hanya melihat stok.
+    final bolehUbah = AuthScope.of(context).user?.role == 'Owner';
     final q = cari.toLowerCase();
     final data = s.barang
         .where((b) =>

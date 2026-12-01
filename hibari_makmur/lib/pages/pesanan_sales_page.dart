@@ -353,8 +353,10 @@ class _ProsesPesananDialog extends StatefulWidget {
 }
 
 class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
-  String statusBayar = 'Lunas';
-  DateTime jatuhTempo = DateUtils.dateOnly(DateTime.now()).add(const Duration(days: 30));
+  // Pilihan awal mengikuti pembayaran yang dipilih sales (bisa diubah Admin).
+  late String statusBayar = widget.p.termin > 0 ? 'Piutang' : 'Lunas';
+  late DateTime jatuhTempo =
+      DateUtils.dateOnly(DateTime.now()).add(Duration(days: widget.p.termin > 0 ? widget.p.termin : 30));
 
   @override
   Widget build(BuildContext context) {
@@ -375,23 +377,31 @@ class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
                 'akan dikirim sebagai transaksi penjualan (nomor pesanan ikut dicatat) dan stok barang berkurang.',
               ),
               const SizedBox(height: 14),
-              DropdownButtonFormField<String>(
-                initialValue: statusBayar,
-                decoration: const InputDecoration(labelText: 'Status Pembayaran'),
-                items: const [
-                  DropdownMenuItem(value: 'Lunas', child: Text('Lunas')),
-                  DropdownMenuItem(value: 'Piutang', child: Text('Piutang (belum dibayar)')),
-                ],
-                onChanged: (v) => setState(() => statusBayar = v ?? 'Lunas'),
-              ),
-              if (statusBayar != 'Lunas') ...[
-                const SizedBox(height: 14),
-                DateField(
-                  label: 'Jatuh Tempo',
-                  value: jatuhTempo,
-                  onChanged: (d) => setState(() => jatuhTempo = d),
+              // Pembayaran mengikuti pilihan sales di aplikasi; Admin cukup
+              // memastikan lalu menekan Proses.
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: statusBayar == 'Lunas' ? const Color(0xFFECFDF3) : const Color(0xFFFFF7ED),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-              ],
+                child: Row(children: [
+                  Icon(
+                    statusBayar == 'Lunas' ? Icons.payments_outlined : Icons.schedule,
+                    color: statusBayar == 'Lunas' ? AppColors.green : AppColors.orange,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      statusBayar == 'Lunas'
+                          ? 'Pembayaran dari sales: Kontan → penjualan Lunas'
+                          : 'Pembayaran dari sales: ${teksTermin(p.termin)} → Piutang, '
+                              'jatuh tempo ${tgl(jatuhTempo)} (masuk menu Penagihan)',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ]),
+              ),
               if (kurang.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 Container(
@@ -480,6 +490,7 @@ class DetailPesananDialog extends StatelessWidget {
               info('Tanggal', Text('${tglBulan(p.tanggal)}, ${jam(p.tanggal)}')),
               info('Sales', Text(p.sales, style: const TextStyle(fontWeight: FontWeight.w600))),
               info('Outlet', Text(p.daerah.isEmpty ? p.outlet : '${p.outlet} · ${p.daerah}')),
+              info('Pembayaran', Text(teksTermin(p.termin))),
               if (p.kodeKunjungan != null) info('Kunjungan', Text(p.kodeKunjungan!)),
               if (p.kodePenjualan != null) info('Penjualan', LinkPenjualan(kode: p.kodePenjualan!)),
               if (p.diprosesOleh != null && !p.baru) info('Diproses oleh', Text(p.diprosesOleh!)),

@@ -428,7 +428,8 @@ class _FotoKunjunganState extends State<FotoKunjungan> {
       Text(widget.label, style: const TextStyle(fontWeight: FontWeight.w600)),
       const SizedBox(height: 6),
       AspectRatio(
-        aspectRatio: 3 / 4,
+        // Ditampilkan mendatar (landscape) di website.
+        aspectRatio: 4 / 3,
         child: Container(
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(10)),
@@ -473,7 +474,7 @@ class FotoKunjunganDialog extends StatelessWidget {
     return AlertDialog(
       title: Text(k.outlet),
       content: SizedBox(
-        width: 360,
+        width: 480,
         child: SingleChildScrollView(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
             Text('${k.sales} · check-in ${tgl(k.checkIn)} ${jam(k.checkIn)} · ${k.kode}',

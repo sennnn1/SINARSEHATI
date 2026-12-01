@@ -434,6 +434,8 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
           dua(
             TextFormField(
               controller: stok,
+              // Mengubah stok barang yang sudah ada = penyesuaian stok (khusus Pemilik).
+              readOnly: edit && AuthScope.read(context).user?.role != 'Owner',
               inputFormatters: hanyaAngka,
               decoration: InputDecoration(
                 labelText: edit ? 'Stok' : 'Stok Awal',

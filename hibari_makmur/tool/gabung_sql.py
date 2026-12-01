@@ -21,6 +21,7 @@ URUTAN = [
     ('sales.sql', 'Kunjungan & pesanan sales, fungsi check-in/out dan simpan pesanan'),
     ('retur.sql', 'Retur penjualan & pembelian, fungsi simpan/hapus retur'),
     ('penagihan.sql', 'Penagihan piutang oleh sales & persetujuan Admin'),
+    ('realtime.sql', 'Supabase Realtime untuk tabel yang dipantau web'),
 ]
 
 

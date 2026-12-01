@@ -200,7 +200,7 @@ void main() {
     expect(find.text('Proses'), findsOneWidget);
     await tester.tap(find.text('Proses'));
     await tester.pumpAndSettle();
-    expect(find.text('Status Pembayaran'), findsOneWidget);
+    expect(find.textContaining('Pembayaran dari sales'), findsOneWidget);
     await tester.tap(find.text('Kirim / Proses jadi Penjualan'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -472,7 +472,7 @@ void main() {
     await tester.tap(find.text('Pesanan Baru'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'Outlet / Pelanggan'), findsOneWidget);
-    expect(find.text('Status Pembayaran'), findsNothing);
+    expect(find.textContaining('Pembayaran dari sales'), findsNothing);
     await tester.enterText(find.widgetWithText(TextField, 'Barang 1'), b.nama);
     await tester.pumpAndSettle();
     await tester.tap(find.text('${b.kode} — ${b.nama}').last);
@@ -509,7 +509,9 @@ void main() {
   testWidgets('Sales melihat menu Sales tetapi bukan Pembelian', (tester) async {
     await _bukaApp(tester, 'sales@sinarsehati.id');
     Finder diSidebar(String t) => find.descendant(of: find.byType(Sidebar), matching: find.text(t));
-    expect(diSidebar('Penjualan'), findsOneWidget);
+    // Use case Salesman: tidak membuat transaksi penjualan / melihat laporan omset.
+    expect(diSidebar('Penjualan'), findsNothing);
+    expect(diSidebar('Laporan Penjualan'), findsNothing);
     expect(diSidebar('Pesanan Sales'), findsOneWidget);
     expect(diSidebar('Kunjungan Sales'), findsOneWidget);
     expect(diSidebar('Pembelian'), findsNothing);

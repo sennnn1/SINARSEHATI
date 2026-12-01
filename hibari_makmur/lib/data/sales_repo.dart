@@ -152,6 +152,7 @@ class SalesRepo {
       'p_catatan': p.catatan,
       'p_kode_kunjungan': p.kodeKunjungan,
       'p_diskon': p.diskon,
+      'p_termin': p.termin,
       'p_items': [
         for (final i in p.items)
           {
@@ -279,6 +280,7 @@ class SalesRepo {
       catatan: (m['catatan'] as String?) ?? '',
       diskon: (m['diskon'] as num?)?.toDouble() ?? 0,
       kodeKunjungan: m['kode_kunjungan'] as String?,
+      termin: (m['termin'] as num?)?.toInt() ?? 0,
       kodePenjualan: _kodeTerkait(m['penjualan']),
       diprosesOleh: m['diproses_oleh'] == null ? null : _dari(m['pengguna'], 'nama'),
       items: [

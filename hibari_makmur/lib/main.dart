@@ -11,6 +11,7 @@ import 'data/barang_repo.dart';
 import 'data/kontak_repo.dart';
 import 'data/pengaturan_repo.dart';
 import 'data/pengguna_repo.dart';
+import 'data/realtime.dart';
 import 'data/sales_repo.dart';
 import 'data/transaksi_repo.dart';
 import 'shell.dart';
@@ -46,10 +47,16 @@ Future<void> main() async {
     state.pesananPembelian.clear();
     // Tabel di Supabase hanya boleh dibaca pengguna yang sudah login (RLS),
     // jadi semua data diambil sekali setelah login.
+    // Setelah login juga memantau perubahan (Realtime): pesanan, check-in,
+    // dan tagihan dari HP sales langsung muncul tanpa refresh.
+    final realtime = PemantauRealtime(db, state);
     db.auth.onAuthStateChange.listen((e) {
       if (e.session != null &&
           (e.event == AuthChangeEvent.signedIn || e.event == AuthChangeEvent.initialSession)) {
         state.muatDariSupabase();
+        realtime.mulai();
+      } else if (e.event == AuthChangeEvent.signedOut) {
+        realtime.berhenti();
       }
     });
   } else {

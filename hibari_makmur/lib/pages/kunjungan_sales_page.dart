@@ -403,7 +403,7 @@ class DetailKunjunganDialog extends StatelessWidget {
               const SizedBox(height: 12),
               _PetaLipat(k: k),
               const SizedBox(height: 12),
-              SizedBox(width: 260, child: FotoKunjungan(path: k.fotoSelfie, label: 'Foto Selfie')),
+              SizedBox(width: 360, child: FotoKunjungan(path: k.fotoSelfie, label: 'Foto Selfie')),
               if (peringatan.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Container(

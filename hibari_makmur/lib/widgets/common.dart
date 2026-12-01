@@ -812,7 +812,10 @@ void toast(BuildContext context, String pesan, {bool error = false, SnackBarActi
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
       action: aksi,
-      duration: aksi == null ? const Duration(seconds: 4) : const Duration(seconds: 8),
+      // Notifikasi singkat; bisa ditutup langsung dengan tombol X.
+      duration: aksi == null ? const Duration(milliseconds: 2500) : const Duration(seconds: 6),
+      showCloseIcon: true,
+      closeIconColor: Colors.white70,
       content: Row(children: [
         Icon(error ? Icons.error_outline : Icons.check_circle_outline, color: Colors.white, size: 20),
         const SizedBox(width: 10),

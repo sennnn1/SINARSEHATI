@@ -1660,13 +1660,19 @@ end $$;
 -- Mengembalikan nomor pesanan (PS00001). Nomor 'PST..' (contoh) tidak dihitung.
 drop function if exists public.simpan_pesanan_sales(text, text, text, text, jsonb, numeric);
 drop function if exists public.simpan_pesanan_sales(text, text, text, text, jsonb, numeric, text);
+-- Pembayaran yang dipilih sales untuk pesanan (hari): 0 = Kontan, 30/60 = Kredit.
+alter table public.pesanan_penjualan
+  add column if not exists termin smallint not null default 0 check (termin >= 0);
+
+drop function if exists public.simpan_pesanan_penjualan(text, text, text, jsonb, numeric, text);
 create or replace function public.simpan_pesanan_penjualan(
   p_outlet         text,
   p_catatan        text,
   p_kode_kunjungan text,
   p_items          jsonb,
   p_diskon         numeric default 0,
-  p_kode_pelanggan text default null
+  p_kode_pelanggan text default null,
+  p_termin         integer default null
 ) returns text
 language plpgsql
 security definer
@@ -1718,10 +1724,12 @@ begin
   from public.pesanan_penjualan where kode ~ '^PS[0-9]+$';
   v_kode := 'PS' || lpad(v_n::text, 5, '0');
 
+  -- Tanpa pilihan dari aplikasi (versi lama): ikut termin bawaan pelanggan.
   insert into public.pesanan_penjualan
-    (kode, kode_salesman, kode_pelanggan, tanggal, status, catatan, diskon, kode_kunjungan)
+    (kode, kode_salesman, kode_pelanggan, tanggal, status, catatan, diskon, kode_kunjungan, termin)
   values
-    (v_kode, v_sales, v_plg, now(), 'Baru', coalesce(trim(p_catatan), ''), coalesce(p_diskon, 0), p_kode_kunjungan);
+    (v_kode, v_sales, v_plg, now(), 'Baru', coalesce(trim(p_catatan), ''), coalesce(p_diskon, 0), p_kode_kunjungan,
+     greatest(coalesce(p_termin, (select termin from public.pelanggan where kode = v_plg), 0), 0));
 
   for i in 0 .. jsonb_array_length(p_items) - 1 loop
     v_it     := p_items -> i;
@@ -1756,7 +1764,7 @@ end $$;
 revoke all on function public.check_in_kunjungan(text, text, double precision, double precision, text, text, text, text) from public;
 revoke all on function public.check_out_kunjungan(text, double precision, double precision, text) from public;
 revoke all on function public.tambah_aktivitas_kunjungan(text, text) from public;
-revoke all on function public.simpan_pesanan_penjualan(text, text, text, jsonb, numeric, text) from public;
+revoke all on function public.simpan_pesanan_penjualan(text, text, text, jsonb, numeric, text, integer) from public;
 grant execute on function public.check_in_kunjungan(text, text, double precision, double precision, text, text, text, text) to authenticated;
 grant execute on function public.check_out_kunjungan(text, double precision, double precision, text) to authenticated;
 
@@ -1793,7 +1801,26 @@ end $$;
 revoke all on function public.bantu_check_out_kunjungan(text, text) from public;
 grant execute on function public.bantu_check_out_kunjungan(text, text) to authenticated;
 grant execute on function public.tambah_aktivitas_kunjungan(text, text) to authenticated;
-grant execute on function public.simpan_pesanan_penjualan(text, text, text, jsonb, numeric, text) to authenticated;
+grant execute on function public.simpan_pesanan_penjualan(text, text, text, jsonb, numeric, text, integer) to authenticated;
+
+-- Nama salesman selalu mengikuti nama akun di menu Pengguna (mis. akun
+-- "TES" yang diganti menjadi "ROLAN").
+create or replace function public.samakan_nama_salesman()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.nama is distinct from old.nama then
+    update public.salesman set nama = new.nama where id_pengguna = new.id;
+  end if;
+  return new;
+end $$;
+drop trigger if exists pengguna_samakan_nama_salesman on public.pengguna;
+create trigger pengguna_samakan_nama_salesman
+  after update of nama on public.pengguna
+  for each row execute function public.samakan_nama_salesman();
 
 -- ============================================================================
 -- 8. retur.sql: Retur penjualan & pembelian, fungsi simpan/hapus retur
@@ -2273,6 +2300,31 @@ create policy "penagihan_baca" on public.penagihan
   using (public.peran_saya() in ('Owner', 'Admin') or kode_salesman = public.salesman_saya());
 revoke insert, update, delete on public.penagihan from authenticated, anon;
 grant select on public.penagihan to authenticated;
+
+-- ============================================================================
+-- 10. realtime.sql: Supabase Realtime untuk tabel yang dipantau web
+-- ============================================================================
+
+-- Menyalakan Supabase Realtime untuk tabel yang dipantau web (lib/data/realtime.dart):
+-- pesanan, kunjungan, penagihan, transaksi, barang, dan pelanggan langsung muncul
+-- di web tanpa refresh. Hak baca tetap mengikuti RLS masing-masing tabel.
+-- Aman dijalankan ulang.
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'pesanan_penjualan', 'pesanan_penjualan_item', 'kunjungan', 'kunjungan_aktivitas',
+    'penagihan', 'salesman', 'penjualan', 'pembelian', 'pesanan_pembelian', 'barang', 'pelanggan'
+  ] loop
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
 
 -- ============================================================================
 -- Cek hasil: pastikan ada minimal satu Owner yang aktif.

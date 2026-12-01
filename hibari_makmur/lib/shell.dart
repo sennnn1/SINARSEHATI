@@ -28,6 +28,7 @@ import 'widgets/common.dart';
 // Owner selalu boleh membuka semua menu.
 const _admin = {'Admin'};
 const _adminSales = {'Admin', 'Sales'};
+const _sales = {'Sales'};
 
 /// Menu yang selalu tampil supaya pengguna tidak pernah mendapat menu kosong.
 const menuWajib = 'Home';
@@ -69,36 +70,42 @@ List<MenuEntry> menuUntuk(String role, {Iterable<String>? akses}) {
 /// Menu yang bisa dicentang Owner untuk pengguna dengan [role] ini.
 List<MenuEntry> menuBisaDiatur(String role) => menus.where((m) => m.bisaDiaturUntuk(role)).toList();
 
+// Hak menu bawaan mengikuti use case yang disetujui: Pemilik (Owner)
+// mengelola data pengguna, barang, pemasok, penyesuaian stok, laporan omset,
+// dan pengaturan toko; Admin mengelola transaksi harian; Salesman melakukan
+// kunjungan dan mengambil pesanan. Menu khusus Pemilik tetap bisa diberikan ke
+// Admin tertentu lewat menu Pengguna (bisaDiberikan).
 final menus = <MenuEntry>[
   MenuEntry('Home', Icons.home_rounded, () => const DashboardPage(), roles: _adminSales),
   MenuEntry('Data Supplier', Icons.local_shipping_outlined, () => const KontakPage(supplier: true),
       section: 'DATA MASTER',
-      roles: _admin),
-  MenuEntry('Data Barang', Icons.category_outlined, () => const DataBarangPage(), roles: _admin),
+      bisaDiberikan: _admin),
+  MenuEntry('Data Barang', Icons.category_outlined, () => const DataBarangPage(), bisaDiberikan: _admin),
   MenuEntry('Data Pelanggan', Icons.people_alt_outlined, () => const KontakPage(supplier: false),
       roles: _adminSales),
-  MenuEntry('Data Salesman', Icons.badge_outlined, () => const SalesmanPage(), roles: _admin),
+  MenuEntry('Data Salesman', Icons.badge_outlined, () => const SalesmanPage(), bisaDiberikan: _admin),
   // Transaksi sebelum laporan: laporan berasal dari transaksi.
   MenuEntry('Pesanan Pembelian', Icons.playlist_add_check_outlined, () => const PesananPembelianPage(),
       section: 'TRANSAKSI',
       roles: _admin),
   MenuEntry('Pembelian', Icons.add_shopping_cart, () => const TransaksiPage(penjualan: false), roles: _admin),
   MenuEntry('Penjualan', Icons.shopping_cart_checkout, () => const TransaksiPage(penjualan: true),
-      roles: _adminSales),
+      roles: _admin, bisaDiberikan: _sales),
   MenuEntry('Retur', Icons.assignment_return_outlined, () => const ReturPage(), roles: _admin),
   MenuEntry('Stok Barang', Icons.inventory_2_outlined, () => const StokBarangPage(), roles: _adminSales),
+  // Laporan omset: bawaan Pemilik.
   MenuEntry('Laporan Periodik', Icons.bar_chart_rounded, () => const LaporanPeriodikPage(),
       section: 'LAPORAN',
       bisaDiberikan: _admin),
   MenuEntry('Laporan Pembelian', Icons.description_outlined,
-      () => const LaporanTransaksiPage(penjualan: false), roles: _admin),
+      () => const LaporanTransaksiPage(penjualan: false), bisaDiberikan: _admin),
   MenuEntry('Laporan Penjualan', Icons.receipt_long_outlined,
-      () => const LaporanTransaksiPage(penjualan: true), roles: _adminSales),
+      () => const LaporanTransaksiPage(penjualan: true), bisaDiberikan: _adminSales),
   MenuEntry('Laporan Retur Pembelian', Icons.assignment_returned_outlined,
-      () => const LaporanReturPage(penjualan: false), roles: _admin),
+      () => const LaporanReturPage(penjualan: false), bisaDiberikan: _admin),
   MenuEntry('Laporan Retur Penjualan', Icons.assignment_return_outlined,
-      () => const LaporanReturPage(penjualan: true), roles: _admin),
-  MenuEntry('Laporan Stok', Icons.inventory_outlined, () => const LaporanStokPage(), roles: _admin),
+      () => const LaporanReturPage(penjualan: true), bisaDiberikan: _admin),
+  MenuEntry('Laporan Stok', Icons.inventory_outlined, () => const LaporanStokPage(), bisaDiberikan: _admin),
   MenuEntry('Laba Kotor', Icons.savings_outlined, () => const LabaKotorPage(), bisaDiberikan: _admin),
   MenuEntry('Pesanan Sales', Icons.assignment_outlined, () => const PesananSalesPage(),
       section: 'SALES',
@@ -107,7 +114,7 @@ final menus = <MenuEntry>[
   MenuEntry('Penagihan', Icons.payments_outlined, () => const PenagihanPage(), roles: _adminSales),
   MenuEntry('Pengguna', Icons.person_outline, () => const PenggunaPage(),
       section: 'PENGATURAN'),
-  MenuEntry('Pengaturan', Icons.settings_outlined, () => const PengaturanPage(), roles: _admin),
+  MenuEntry('Pengaturan', Icons.settings_outlined, () => const PengaturanPage(), bisaDiberikan: _admin),
 ];
 
 /// Dipakai halaman untuk pindah menu, mis. tombol "Lihat Semua".

@@ -742,9 +742,14 @@ class PesananSales {
     this.kodeKunjungan,
     this.kodePenjualan,
     this.diprosesOleh,
+    this.termin = 0,
   });
 
   static const statusList = ['Baru', 'Diproses', 'Dibatalkan'];
+
+  /// Pembayaran yang disepakati sales dengan outlet (hari): 0 = Kontan,
+  /// 30 / 60 = Kredit. Jadi pilihan awal saat Admin memproses pesanan.
+  final int termin;
 
   /// Nomor pesanan; dengan Supabase diganti nomor dari database saat disimpan.
   String kode;

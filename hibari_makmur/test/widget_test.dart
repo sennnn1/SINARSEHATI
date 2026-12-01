@@ -164,24 +164,26 @@ void main() {
     await tester.pumpAndSettle();
     // Sales tidak melihat menu khusus Owner/Admin
     Finder diSidebar(String t) => find.descendant(of: find.byType(Sidebar), matching: find.text(t));
-    expect(diSidebar('Penjualan'), findsOneWidget);
+    // Use case Salesman: kunjungan & pesanan, bukan transaksi penjualan.
+    expect(diSidebar('Penjualan'), findsNothing);
+    expect(diSidebar('Pesanan Sales'), findsOneWidget);
     expect(diSidebar('Pembelian'), findsNothing);
     expect(diSidebar('Retur'), findsNothing);
     expect(diSidebar('Pengaturan'), findsNothing);
     expect(diSidebar('Pengguna'), findsNothing);
     expect(diSidebar('Laba Kotor'), findsNothing);
 
-    // Admin melihat menu operasional, tapi tidak Laba Kotor & Pengguna
+    // Admin (use case): transaksi harian; data barang, pemasok, laporan,
+    // pengaturan & pengguna khusus Pemilik.
     await auth.login('admin@sinarsehati.id', DemoAuthService.passwordDemo);
     await tester.pumpAndSettle();
     expect(diSidebar('Pembelian'), findsOneWidget);
+    expect(diSidebar('Penjualan'), findsOneWidget);
     expect(diSidebar('Retur'), findsOneWidget);
-    // Menu paling bawah: gulir sidebar dulu supaya ikut dibangun.
-    await tester.scrollUntilVisible(diSidebar('Pengaturan'), 200,
-        scrollable: find.descendant(of: find.byType(Sidebar), matching: find.byType(Scrollable)).first);
-    expect(diSidebar('Pengaturan'), findsOneWidget);
-    expect(diSidebar('Laba Kotor'), findsNothing);
-    expect(diSidebar('Pengguna'), findsNothing);
+    expect(diSidebar('Data Pelanggan'), findsOneWidget);
+    for (final m in ['Data Barang', 'Data Supplier', 'Pengaturan', 'Laba Kotor', 'Laporan Penjualan', 'Pengguna']) {
+      expect(diSidebar(m), findsNothing, reason: m);
+    }
   });
 
   testWidgets('Akun nonaktif tidak bisa login', (tester) async {
@@ -427,5 +429,40 @@ void main() {
     expect(ketik('').text, '');
     expect(parseAngka(ketik('48500').text), 48500);
     expect(teksRibuan(50900), '50.900');
+  });
+
+  testWidgets('Penerimaan barang: barang yang tidak datang tidak dicatat', (tester) async {
+    final (state, _) = await bukaApp(tester);
+    final a = state.barang[0], b = state.barang[1];
+    final stokA = a.stok, stokB = b.stok;
+    final sup = state.supplier.first.nama;
+    ItemTransaksi item(Barang x) =>
+        ItemTransaksi(kodeBarang: x.kode, namaBarang: x.nama, satuan: x.satuan, qty: 2, harga: 1000);
+    expect(
+        await state.simpanPesananPembelian(
+            PesananPembelian(kode: 'PP00099', tanggal: DateTime.now(), supplier: sup, items: [item(a), item(b)])),
+        isNull);
+    final pp = state.pesananPembelian.last;
+    tester.widget<ShellNav>(find.byType(ShellNav)).buka('Pesanan Pembelian');
+    await tester.pumpAndSettle();
+    final ctx = tester.element(find.byType(ShellNav));
+    showDialog(context: ctx, builder: (_) => TransaksiFormDialog(penjualan: false, dariPesanan: pp));
+    await tester.pumpAndSettle();
+
+    // Barang kedua tidak datang: tekan ✕ (baris tetap terlihat, ditandai).
+    final tombol = find.byTooltip('Barang tidak datang');
+    expect(tombol, findsNWidgets(2));
+    await tester.tap(tombol.last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Barang tidak datang:'), findsOneWidget);
+    expect(find.byTooltip('Batal (barang datang)'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Simpan'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final t = state.pembelian.last;
+    expect(t.items.map((i) => i.kodeBarang), [a.kode]);
+    expect(state.cariBarang(a.kode)!.stok, stokA + 2);
+    expect(state.cariBarang(b.kode)!.stok, stokB);
   });
 }

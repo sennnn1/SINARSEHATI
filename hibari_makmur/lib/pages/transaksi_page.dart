@@ -368,6 +368,10 @@ class _BarisItem {
   final harga = TextEditingController();
   final diskon = TextEditingController();
 
+  /// Penerimaan barang: false kalau barang ini ternyata tidak datang (tidak
+  /// ikut dicatat sebagai pembelian dan tidak menambah stok).
+  bool datang = true;
+
   int get q => int.tryParse(qty.text) ?? 0;
   int get qDasar => q * isi;
   double get h => parseAngka(harga.text);
@@ -375,7 +379,7 @@ class _BarisItem {
   double? get dValid => diskonBertingkat(diskon.text);
   double get d => dValid ?? 0;
   bool get bertingkat => diskon.text.contains('+');
-  double get bruto => qDasar * h;
+  double get bruto => datang ? qDasar * h : 0;
   double get subtotal => bruto * (1 - d.clamp(0, 100) / 100);
 
   void dispose() {
@@ -590,7 +594,8 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                     icon: Icons.place_outlined,
                   ),
                 ),
-              if (adaPembayaran)
+              // Pesanan sales juga memilih pembayaran; Admin memakainya saat memproses.
+              if (adaPembayaran || pesanan)
                 SizedBox(
                   width: lebar(200),
                   child: DropdownButtonFormField<int>(
@@ -600,7 +605,11 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                     decoration: InputDecoration(
                       labelText: 'Pembayaran',
                       // Kredit: jatuh tempo dihitung otomatis dari tanggal transaksi.
-                      helperText: termin == 0 ? 'Lunas saat transaksi' : 'Jatuh tempo ${tgl(jatuhTempo)}',
+                      helperText: pesanan
+                          ? (termin == 0 ? 'Outlet bayar kontan' : 'Outlet bayar kredit $termin hari')
+                          : termin == 0
+                          ? 'Lunas saat transaksi'
+                          : 'Jatuh tempo ${tgl(jatuhTempo)}',
                     ),
                     items: [
                       for (final h in terminPembayaran) DropdownMenuItem(value: h, child: Text(teksTermin(h))),
@@ -861,12 +870,32 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
               rows.removeAt(i).dispose();
               if (rows.isEmpty || rows.last.kode != null) rows.add(_BarisItem());
             }),
-      icon: const Icon(Icons.close, color: AppColors.red),
+      icon: const Icon(Icons.delete_outline, color: AppColors.red),
     );
+
+    // Penerimaan barang dari pesanan: tombol hapus menandai barang tidak datang
+    // (baris tetap terlihat, dicoret), tekan lagi untuk membatalkan.
+    final penerimaan = widget.dariPesanan != null && r.kode != null;
+    final aksiBaris = !penerimaan
+        ? hapus
+        : IconButton(
+            tooltip: r.datang ? 'Barang tidak datang' : 'Batal (barang datang)',
+            onPressed: () => setState(() => r.datang = !r.datang),
+            icon: Icon(r.datang ? Icons.delete_outline : Icons.undo, color: r.datang ? AppColors.red : AppColors.green),
+          );
 
     // Keterangan di bawah baris: isi dus & perhitungannya, dan peringatan stok kurang.
     final stokKurang = pj && b != null && r.qDasar > b.stok;
-    final info = b == null || (isi <= 1 && !stokKurang)
+    final info = penerimaan && !r.datang
+        ? const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: _InfoChip(
+              icon: Icons.cancel_outlined,
+              teks: 'Barang tidak datang: tidak dicatat dan stok tidak bertambah',
+              peringatan: true,
+            ),
+          )
+        : b == null || (isi <= 1 && !stokKurang)
         ? null
         : Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -918,7 +947,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                     SizedBox(width: 110, child: diskon),
                     const SizedBox(width: 12),
                     Expanded(child: subtotal),
-                    hapus,
+                    aksiBaris,
                   ],
                 ),
                 ?info,
@@ -940,10 +969,12 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                 flex: 3,
                 child: Padding(padding: const EdgeInsets.only(top: 12), child: subtotal),
               ),
-              hapus,
+              aksiBaris,
             ],
           );
-          return info == null ? baris : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [baris, info]);
+          final konten = info == null ? baris : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [baris, info]);
+          // Barang yang tidak datang tampil pudar.
+          return penerimaan && !r.datang ? Opacity(opacity: 0.45, child: konten) : konten;
         },
       ),
     );
@@ -961,8 +992,11 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
           ? 'Pilih outlet dari daftar pelanggan. Outlet baru ditambahkan lewat check-in atau menu Data Pelanggan.'
           : 'Pilih ${pj ? 'pelanggan' : 'supplier'} terlebih dahulu.';
     }
+    if (widget.dariPesanan != null && rows.every((r) => r.kode == null || !r.datang)) {
+      err = 'Tidak ada barang yang datang. Batalkan tanda hapus pada barang yang diterima.';
+    }
     for (final r in rows) {
-      if (r.kode == null) continue;
+      if (r.kode == null || !r.datang) continue;
       final b = s.cariBarang(r.kode!);
       if (b == null) continue;
       final isi = b.isiSatuan(r.satuan ?? b.satuan);
@@ -1010,6 +1044,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
         catatan: catatan.text.trim(),
         diskon: _potongan(subtotal),
         kodeKunjungan: widget.kodeKunjungan,
+        termin: termin,
       );
       setState(() {
         menyimpan = true;
