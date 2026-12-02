@@ -201,7 +201,7 @@ void main() {
     await tester.tap(find.text('Proses'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Pembayaran dari sales'), findsOneWidget);
-    await tester.tap(find.text('Kirim / Proses jadi Penjualan'));
+    await tester.tap(find.text('Proses saja'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 

@@ -5,6 +5,7 @@ import '../data/app_state.dart';
 import '../models/models.dart';
 import '../theme.dart';
 import '../utils/format.dart';
+import '../faktur/faktur_page.dart' show cetakFaktur;
 import '../widgets/common.dart';
 import 'transaksi_page.dart' show DetailTransaksiDialog, TransaksiFormDialog;
 
@@ -254,7 +255,7 @@ Future<void> bukaDetailPesanan(BuildContext context, PesananSales p) async {
 Future<void> prosesPesananDialog(BuildContext context, PesananSales p) async {
   final s = AppScope.read(context);
   final oleh = AuthScope.read(context).user?.nama ?? '-';
-  final hasil = await showDialog<({String status, DateTime? jatuhTempo})>(
+  final hasil = await showDialog<({String status, DateTime? jatuhTempo, bool cetak})>(
       context: context, builder: (_) => _ProsesPesananDialog(p: p));
   if (hasil == null || !context.mounted) return;
   final err = await s.prosesPesanan(p, statusBayar: hasil.status, oleh: oleh, jatuhTempo: hasil.jatuhTempo);
@@ -268,6 +269,15 @@ Future<void> prosesPesananDialog(BuildContext context, PesananSales p) async {
         ? null
         : SnackBarAction(label: 'Lihat $kode', textColor: Colors.white, onPressed: () => bukaPenjualan(context, kode)),
   );
+  // "Proses & Cetak": faktur penjualan langsung dicetak ke printer.
+  if (err != null || kode == null || !hasil.cetak) return;
+  final t = s.penjualan.where((t) => t.kode == kode).firstOrNull;
+  if (t == null) return;
+  try {
+    await cetakFaktur(context, t, penjualan: true);
+  } catch (e) {
+    if (context.mounted) toast(context, 'Faktur belum bisa dicetak: $e', error: true);
+  }
 }
 
 /// Membuka detail penjualan (faktur) dengan nomor [kode], mis. dari pesanan sales.
@@ -358,6 +368,9 @@ class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
   late DateTime jatuhTempo =
       DateUtils.dateOnly(DateTime.now()).add(Duration(days: widget.p.termin > 0 ? widget.p.termin : 30));
 
+  void _selesai({required bool cetak}) => Navigator.pop(
+      context, (status: statusBayar, jatuhTempo: statusBayar == 'Lunas' ? null : jatuhTempo, cetak: cetak));
+
   @override
   Widget build(BuildContext context) {
     final p = widget.p;
@@ -366,7 +379,7 @@ class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
       icon: const Icon(Icons.task_alt_outlined, color: AppColors.green, size: 32),
       title: Text('Proses ${p.kode}'),
       content: SizedBox(
-        width: 460,
+        width: 520,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -375,6 +388,38 @@ class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
               Text(
                 'Pesanan ${p.sales} untuk ${p.outlet} (${p.items.length} barang, ${rupiah(p.total)}) '
                 'akan dikirim sebagai transaksi penjualan (nomor pesanan ikut dicatat) dan stok barang berkurang.',
+              ),
+              const SizedBox(height: 12),
+              // Daftar barang yang dipesan, supaya bisa dicek sebelum diproses / dicetak.
+              Container(
+                decoration: BoxDecoration(
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(children: [
+                  for (final (n, i) in p.items.indexed)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        border: n == 0 ? null : const Border(top: BorderSide(color: AppColors.border)),
+                      ),
+                      child: Row(children: [
+                        Expanded(child: Text(i.namaBarang, style: const TextStyle(fontWeight: FontWeight.w500))),
+                        const SizedBox(width: 10),
+                        Text('${i.qty} ${i.satuan}', style: const TextStyle(color: AppColors.muted)),
+                        const SizedBox(width: 14),
+                        SizedBox(width: 110, child: Text(rupiah(i.subtotal), textAlign: TextAlign.right)),
+                      ]),
+                    ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: const BoxDecoration(border: Border(top: BorderSide(color: AppColors.border))),
+                    child: Row(children: [
+                      const Expanded(child: Text('Total', style: TextStyle(fontWeight: FontWeight.w700))),
+                      Text(rupiah(p.total), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ]),
+                  ),
+                ]),
               ),
               const SizedBox(height: 14),
               // Pembayaran mengikuti pilihan sales di aplikasi; Admin cukup
@@ -433,12 +478,15 @@ class _ProsesPesananDialogState extends State<_ProsesPesananDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
-        FilledButton.icon(
-          onPressed: kurang.isEmpty
-              ? () => Navigator.pop(context, (status: statusBayar, jatuhTempo: statusBayar == 'Lunas' ? null : jatuhTempo))
-              : null,
+        OutlinedButton.icon(
+          onPressed: kurang.isEmpty ? () => _selesai(cetak: false) : null,
           icon: const Icon(Icons.local_shipping_outlined, size: 18),
-          label: const Text('Kirim / Proses jadi Penjualan'),
+          label: const Text('Proses saja'),
+        ),
+        FilledButton.icon(
+          onPressed: kurang.isEmpty ? () => _selesai(cetak: true) : null,
+          icon: const Icon(Icons.print_outlined, size: 18),
+          label: const Text('Proses & Cetak Faktur'),
         ),
       ],
     );

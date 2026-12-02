@@ -812,8 +812,10 @@ void toast(BuildContext context, String pesan, {bool error = false, SnackBarActi
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
       action: aksi,
-      // Notifikasi singkat; bisa ditutup langsung dengan tombol X.
-      duration: aksi == null ? const Duration(milliseconds: 2500) : const Duration(seconds: 6),
+      // Notifikasi singkat (2 detik, termasuk yang ada tombol Lihat); bisa ditutup langsung dengan X.
+      duration: const Duration(seconds: 2),
+      // Tanpa ini, notifikasi yang punya tombol (mis. "Lihat PJ…") tidak hilang sendiri.
+      persist: false,
       showCloseIcon: true,
       closeIconColor: Colors.white70,
       content: Row(children: [
