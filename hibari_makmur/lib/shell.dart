@@ -91,6 +91,7 @@ final menus = <MenuEntry>[
   MenuEntry('Pembelian', Icons.add_shopping_cart, () => const TransaksiPage(penjualan: false), roles: _admin),
   MenuEntry('Penjualan', Icons.shopping_cart_checkout, () => const TransaksiPage(penjualan: true),
       roles: _admin, bisaDiberikan: _sales),
+  MenuEntry('Pesanan Pending', Icons.hourglass_top_rounded, () => const PesananPendingPage(), roles: _adminSales),
   MenuEntry('Retur', Icons.assignment_return_outlined, () => const ReturPage(), roles: _admin),
   MenuEntry('Stok Barang', Icons.inventory_2_outlined, () => const StokBarangPage(), roles: _adminSales),
   // Laporan omset: bawaan Pemilik.

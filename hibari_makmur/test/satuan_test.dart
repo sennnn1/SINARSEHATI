@@ -168,7 +168,7 @@ void main() {
     expect(find.textContaining('gagal disimpan ke Supabase'), findsNothing);
   });
 
-  testWidgets('Stok bisa diubah dari tombol pensil dan tercatat di mutasi', (tester) async {
+  testWidgets('Form ubah barang tidak punya kolom stok; simpan tidak mengubah stok', (tester) async {
     tester.view.physicalSize = const Size(1600, 1100);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -186,12 +186,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Ubah data barang').first);
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextFormField, 'Stok'), '${awal + 36}');
+    // Stok diubah lewat Pembelian / Sesuaikan, bukan dari form data barang.
+    expect(find.widgetWithText(TextFormField, 'Stok'), findsNothing);
+    expect(find.widgetWithText(TextFormField, 'Stok Awal'), findsNothing);
+    final jumlahMutasi = state.mutasi.length;
     await tester.tap(find.text('Simpan'));
     await tester.pumpAndSettle();
-    expect(state.cariBarang(b.kode)!.stok, awal + 36);
-    expect(state.mutasi.first.perubahan, 36);
-    expect(state.mutasi.first.keterangan, 'Ubah data barang');
+    expect(state.cariBarang(b.kode)!.stok, awal);
+    expect(state.mutasi.length, jumlahMutasi);
   });
 
   testWidgets('Form penjualan memperingatkan kalau stok kurang untuk 1 Dus', (tester) async {

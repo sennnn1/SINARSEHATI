@@ -14,7 +14,7 @@
 --   salesman                : data salesman; login memakai akun di tabel pengguna (id_pengguna)
 --   kunjungan               : check-in / check-out salesman di outlet (waktu + GPS)
 --   kunjungan_aktivitas     : catatan aktivitas salesman selama kunjungan (1 kunjungan, banyak aktivitas)
---   pesanan_penjualan       : pesanan pelanggan yang diambil salesman (status Baru/Diproses/Dibatalkan)
+--   pesanan_penjualan       : pesanan pelanggan yang diambil salesman (status Baru/Pending/Diproses/Dibatalkan)
 --   pesanan_penjualan_item  : barang dalam pesanan (qty & harga per satuan, isi dus/kotak)
 --
 -- Alur penjualan grosir: salesman mencatat pesanan penjualan -> Owner/Admin

@@ -174,7 +174,7 @@ class StatusBadge extends StatelessWidget {
     final (bg, fg) = switch (status) {
       'Lunas' || 'Aman' || 'Aktif' || 'Selesai' || 'Diproses' || 'Diterima' || 'Disetujui' => (const Color(0xFFD9F5E3), const Color(0xFF167A43)),
       'Baru' || 'Berlangsung' || 'Dipesan' => (const Color(0xFFDBEAFE), const Color(0xFF1D4ED8)),
-      'Perlu Dicek' || 'Menunggu' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
+      'Perlu Dicek' || 'Menunggu' || 'Pending' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
       'Piutang' || 'Hutang' => (const Color(0xFFFFF0B8), const Color(0xFF8A6100)),
       'Menipis' => (const Color(0xFFFFE4CC), const Color(0xFFB45309)),
       'Habis' || 'Dibatalkan' || 'Nonaktif' || 'Ditolak' => (const Color(0xFFFDE2E2), const Color(0xFFB91C1C)),

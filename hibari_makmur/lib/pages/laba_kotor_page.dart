@@ -6,6 +6,7 @@ import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/charts.dart';
 import '../widgets/common.dart';
+import 'pesanan_sales_page.dart' show LinkPenjualan;
 
 /// Ringkasan laba kotor (penjualan − HPP) per periode.
 class LabaKotorPage extends StatefulWidget {
@@ -30,12 +31,13 @@ class _Rekap {
   double get margin => penjualan == 0 ? 0 : laba / penjualan * 100;
 }
 
-const _rincianPilihan = ['Barang', 'Kategori', 'Pelanggan', 'Daerah', 'Transaksi'];
+// Per Transaksi (per faktur) jadi rincian utama; rincian lain tetap bisa dipilih.
+const _rincianPilihan = ['Transaksi', 'Barang', 'Kategori', 'Pelanggan', 'Daerah'];
 
 class _LabaKotorPageState extends State<LabaKotorPage> {
   DateTimeRange rentang = rentangBulan(DateTime.now().year, DateTime.now().month);
   String status = 'Semua';
-  String rincian = 'Barang';
+  String rincian = 'Transaksi';
 
   @override
   Widget build(BuildContext context) {
@@ -185,11 +187,11 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
             ),
             const SizedBox(height: 12),
             switch (rincian) {
-              'Transaksi' => _tabelTransaksi(pj),
+              'Barang' => _tabelRekap(barang, 'Barang', kolomKode: true),
               'Kategori' => _tabelRekap(kategori, 'Kategori'),
               'Pelanggan' => _tabelRekap(pelanggan, 'Pelanggan', kolomTrx: true),
               'Daerah' => _tabelRekap(daerah, 'Daerah', kolomTrx: true),
-              _ => _tabelRekap(barang, 'Barang', kolomKode: true),
+              _ => _tabelTransaksi(pj),
             },
           ]),
         ),
@@ -308,7 +310,7 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
       emptyText: 'Belum ada penjualan pada periode ini',
       columns: [
         kol('No', angka: true),
-        if (kolomKode) kol('Kode'),
+        if (kolomKode) kol('Kode Barang'),
         kol(judul),
         if (kolomTrx) kol('Trx', angka: true),
         kol('Qty', angka: true),
@@ -337,13 +339,19 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
     );
   }
 
-  Widget _tabelTransaksi(List<Transaksi> pj) {
+  /// Laba kotor per transaksi (per faktur penjualan), terbaru dulu.
+  Widget _tabelTransaksi(List<Transaksi> semua) {
+    final pj = [...semua]..sort((a, b) {
+        final c = b.tanggal.compareTo(a.tanggal);
+        return c != 0 ? c : b.kode.compareTo(a.kode);
+      });
     return SimpleTable.builder(
       perPage: 10,
       emptyText: 'Belum ada penjualan pada periode ini',
       columns: [
+        kol('No', angka: true),
+        kol('Kode Faktur'),
         kol('Tanggal'),
-        kol('No. Faktur'),
         kol('Pelanggan'),
         kol('Status'),
         kol('Penjualan', angka: true),
@@ -357,8 +365,10 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
         final m = t.total == 0 ? 0 : t.labaKotor / t.total * 100;
         return DataRow(
           cells: [
+            sel('${i + 1}'),
+            // Tekan kode faktur untuk melihat rincian barang, HPP, dan labanya.
+            DataCell(LinkPenjualan(kode: t.kode)),
             sel(tgl(t.tanggal)),
-            sel(t.kode),
             sel(t.pihak),
             DataCell(StatusBadge(t.status)),
             sel(rupiah(t.total)),
@@ -391,12 +401,12 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
     };
     final (header, rows, format) = switch (rincian) {
       'Transaksi' => (
-        ['Tanggal', 'No. Faktur', 'Pelanggan', 'Status', ...kolom],
+        ['Kode Faktur', 'Tanggal', 'Pelanggan', 'Status', ...kolom],
         [
           for (final t in pj)
             <Object>[
-              tgl(t.tanggal),
               t.kode,
+              tgl(t.tanggal),
               t.pihak,
               t.status,
               t.total,
@@ -429,7 +439,7 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
         fmt(3, angka: [1, 2]),
       ),
       _ => (
-        ['Kode', 'Barang', 'Qty', ...kolom],
+        ['Kode Barang', 'Barang', 'Qty', ...kolom],
         [
           for (final r in barang) <Object>[r.sub, r.label, r.qty, ...nilai(r)],
         ],

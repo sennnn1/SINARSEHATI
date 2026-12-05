@@ -177,24 +177,48 @@ class SalesRepo {
         .from('pesanan_penjualan')
         .update({'status': 'Diproses', 'diproses_oleh': _idSaya})
         .eq('kode', kode)
-        .eq('status', 'Baru')
+        .inFilter('status', const ['Baru', 'Pending'])
         .select('kode');
     return rows.isNotEmpty;
   }
 
-  /// Mengembalikan pesanan ke "Baru" kalau pembuatan penjualannya gagal.
-  Future<void> kembalikanKeBaru(String kode) =>
-      _db.from('pesanan_penjualan').update({'status': 'Baru', 'diproses_oleh': null}).eq('kode', kode);
+  /// Mengembalikan status pesanan (Baru / Pending) kalau pembuatan penjualannya
+  /// gagal. Pesanan Pending tetap Pending beserta alasannya.
+  Future<void> kembalikanStatus(String kode, String status) => _db
+      .from('pesanan_penjualan')
+      .update({'status': status, if (status == 'Baru') 'diproses_oleh': null})
+      .eq('kode', kode)
+      .eq('status', 'Diproses');
 
-  /// Membatalkan pesanan yang masih "Baru"; false kalau statusnya sudah berubah.
+  /// Membatalkan pesanan yang masih Baru / Pending; false kalau statusnya sudah berubah.
   Future<bool> batalkanPesanan(String kode, String oleh) async {
     final rows = await _db
         .from('pesanan_penjualan')
         .update({'status': 'Dibatalkan', 'diproses_oleh': _idSaya})
         .eq('kode', kode)
-        .eq('status', 'Baru')
+        .inFilter('status', const ['Baru', 'Pending'])
         .select('kode');
     return rows.isNotEmpty;
+  }
+
+  /// Menunda pesanan (status Pending) beserta alasannya; false kalau
+  /// pesanannya sudah diproses / dibatalkan pengguna lain.
+  Future<bool> pendingPesanan(String kode, String alasan) async {
+    final rows = await _db
+        .from('pesanan_penjualan')
+        .update({'status': 'Pending', 'alasan_pending': alasan, 'diproses_oleh': _idSaya})
+        .eq('kode', kode)
+        .inFilter('status', const ['Baru', 'Pending'])
+        .select('kode');
+    return rows.isNotEmpty;
+  }
+
+  /// Memindah barang di [posisi] (urutan ke-0, 1, ..) ke pesanan Pending baru;
+  /// mengembalikan nomor pesanan pending itu.
+  Future<String> pisahPending(String kode, List<int> posisi, String alasan) async {
+    final v = await _db.rpc('pisah_pesanan_pending',
+        params: {'p_kode': kode, 'p_posisi': posisi, 'p_alasan': alasan});
+    return v as String;
   }
 
   static DateTime _waktu(Object? v) => DateTime.parse(v as String).toLocal();
@@ -281,6 +305,8 @@ class SalesRepo {
       diskon: (m['diskon'] as num?)?.toDouble() ?? 0,
       kodeKunjungan: m['kode_kunjungan'] as String?,
       termin: (m['termin'] as num?)?.toInt() ?? 0,
+      alasanPending: (m['alasan_pending'] as String?) ?? '',
+      kodePesananAsal: m['kode_pesanan_asal'] as String?,
       kodePenjualan: _kodeTerkait(m['penjualan']),
       diprosesOleh: m['diproses_oleh'] == null ? null : _dari(m['pengguna'], 'nama'),
       items: [

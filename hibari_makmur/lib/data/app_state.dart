@@ -447,10 +447,40 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void hapusBarang(String kode) {
+  /// Nomor transaksi / pesanan yang memakai barang [kode]. Barang seperti ini
+  /// tidak boleh dihapus supaya riwayat dan laporan tetap utuh (database juga
+  /// menolaknya lewat FOREIGN KEY).
+  List<String> pemakaianBarang(String kode) => [
+        for (final t in [...penjualan, ...pembelian])
+          if (t.items.any((i) => i.kodeBarang == kode)) t.kode,
+        for (final p in pesananSales)
+          if (p.items.any((i) => i.kodeBarang == kode)) p.kode,
+        for (final p in pesananPembelian)
+          if (p.items.any((i) => i.kodeBarang == kode)) p.kode,
+      ];
+
+  /// Menghapus barang. Mengembalikan pesan error, atau null kalau berhasil.
+  /// Barang baru dihapus dari daftar setelah database berhasil menghapusnya,
+  /// jadi tidak ada barang yang "hilang" lalu muncul lagi saat dimuat ulang.
+  Future<String?> hapusBarang(String kode) async {
+    final dipakai = pemakaianBarang(kode);
+    if (dipakai.isNotEmpty) {
+      final contoh = dipakai.take(3).join(', ');
+      return 'Barang ini tidak bisa dihapus karena sudah dipakai di ${dipakai.length} transaksi/pesanan '
+          '($contoh${dipakai.length > 3 ? ', …' : ''}). Riwayat transaksi harus tetap utuh.';
+    }
+    final r = repo;
+    if (r != null) {
+      try {
+        await r.hapus(kode);
+      } catch (e) {
+        return pesanErrorDb(e);
+      }
+    }
     barang.removeWhere((b) => b.kode == kode);
-    _sinkron((r) => r.hapus(kode));
+    mutasi.removeWhere((m) => m.kodeBarang == kode);
     notifyListeners();
+    return null;
   }
 
   /// Penyesuaian stok manual (stock opname).
@@ -1152,10 +1182,37 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------- Pesanan sales
   /// Memproses pesanan sales menjadi transaksi penjualan (stok berkurang).
   /// Mengembalikan pesan error, atau null kalau berhasil.
+  ///
+  /// [pendingPosisi]: urutan barang (0, 1, ..) yang dipending dulu. Barang itu
+  /// dipisah ke pesanan Pending baru ([pesananPendingTerakhir]) dan hanya sisanya
+  /// yang dijadikan penjualan.
   Future<String?> prosesPesanan(PesananSales p,
-      {required String statusBayar, required String oleh, DateTime? jatuhTempo}) async {
-    if (!p.baru) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
+      {required String statusBayar,
+      required String oleh,
+      DateTime? jatuhTempo,
+      List<int> pendingPosisi = const [],
+      String alasanPending = ''}) async {
+    if (!p.menunggu) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
     final r = salesRepo;
+    pesananPendingTerakhir = null;
+    final posisi = {for (final i in pendingPosisi) if (i >= 0 && i < p.items.length) i}.toList()..sort();
+    if (posisi.length >= p.items.length) return 'Semua barang dipilih: pending seluruh pesanan saja.';
+    // Stok dicek dulu sebelum barang dipisah, supaya pesanan tidak terpecah
+    // padahal penjualannya gagal karena stok kurang.
+    final butuh = <String, int>{};
+    for (final (n, i) in p.items.indexed) {
+      if (!posisi.contains(n)) butuh[i.kodeBarang] = (butuh[i.kodeBarang] ?? 0) + i.qtyDasar;
+    }
+    for (final e in butuh.entries) {
+      final b = cariBarang(e.key);
+      if (b == null) return 'Barang ${e.key} tidak ada di data barang.';
+      if (b.stok < e.value) return 'Stok ${b.nama} tidak cukup (butuh ${e.value}, stok ${b.stok} ${b.satuan}).';
+    }
+    final statusAwal = p.status;
+    if (posisi.isNotEmpty) {
+      final err = await _pisahPending(p, posisi, alasanPending, oleh);
+      if (err != null) return err;
+    }
     // Pesanan "diambil" dulu supaya admin lain tidak memprosesnya bersamaan.
     if (r != null) {
       try {
@@ -1194,7 +1251,7 @@ class AppState extends ChangeNotifier {
     if (err != null) {
       if (r != null) {
         try {
-          await r.kembalikanKeBaru(p.kode);
+          await r.kembalikanStatus(p.kode, statusAwal);
         } catch (e) {
           debugPrint('Gagal mengembalikan status pesanan ${p.kode}: $e');
         }
@@ -1209,9 +1266,50 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// Nomor pesanan Pending hasil pemisahan terakhir di [prosesPesanan].
+  String? pesananPendingTerakhir;
+
+  Future<String?> _pisahPending(PesananSales p, List<int> posisi, String alasan, String oleh) async {
+    final r = salesRepo;
+    String kode;
+    if (r != null) {
+      try {
+        kode = await r.pisahPending(p.kode, posisi, alasan);
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+    } else {
+      kode = kodePesananBaru;
+    }
+    final dipending = [for (final i in posisi) p.items[i]];
+    pesananSales.insert(
+        0,
+        PesananSales(
+          kode: kode,
+          tanggal: p.tanggal,
+          sales: p.sales,
+          outlet: p.outlet,
+          daerah: p.daerah,
+          items: dipending,
+          status: 'Pending',
+          catatan: 'Sisa pesanan ${p.kode}${p.catatan.isEmpty ? '' : '. ${p.catatan}'}',
+          kodeKunjungan: p.kodeKunjungan,
+          termin: p.termin,
+          alasanPending: alasan,
+          diprosesOleh: oleh,
+          kodePesananAsal: p.kode,
+        ));
+    for (final i in posisi.reversed) {
+      p.items.removeAt(i);
+    }
+    pesananPendingTerakhir = kode;
+    notifyListeners();
+    return null;
+  }
+
   /// Membatalkan pesanan sales yang masih baru (stok tidak berubah).
   Future<String?> batalkanPesanan(PesananSales p, {required String oleh}) async {
-    if (!p.baru) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
+    if (!p.menunggu) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
     final r = salesRepo;
     if (r != null) {
       try {
@@ -1224,6 +1322,28 @@ class AppState extends ChangeNotifier {
     }
     p
       ..status = 'Dibatalkan'
+      ..diprosesOleh = oleh;
+    notifyListeners();
+    return null;
+  }
+
+  /// Menunda pesanan sales (status Pending), mis. karena stok belum ada.
+  /// Pesanan tetap bisa diproses atau dibatalkan belakangan.
+  Future<String?> pendingPesanan(PesananSales p, {required String alasan, required String oleh}) async {
+    if (!p.menunggu) return 'Pesanan ${p.kode} sudah ${p.status.toLowerCase()}.';
+    final r = salesRepo;
+    if (r != null) {
+      try {
+        if (!await r.pendingPesanan(p.kode, alasan)) {
+          return 'Pesanan ${p.kode} sudah diproses atau dibatalkan pengguna lain. Muat ulang halaman.';
+        }
+      } catch (e) {
+        return pesanErrorSales(e);
+      }
+    }
+    p
+      ..status = 'Pending'
+      ..alasanPending = alasan
       ..diprosesOleh = oleh;
     notifyListeners();
     return null;

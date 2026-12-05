@@ -131,8 +131,8 @@ class _DataBarangPageState extends State<DataBarangPage> {
                               color: AppColors.red,
                               onPressed: () async {
                                 if (!await konfirmasi(context, 'Hapus barang ${b.nama}?')) return;
-                                s.hapusBarang(b.kode);
-                                if (context.mounted) toast(context, '${b.nama} dihapus');
+                                final err = await s.hapusBarang(b.kode);
+                                if (context.mounted) toast(context, err ?? '${b.nama} dihapus', error: err != null);
                               },
                             ),
                           ],
@@ -172,7 +172,6 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
   late final nama = TextEditingController(text: widget.barang?.nama);
   late final beli = TextEditingController(text: widget.barang?.hargaBeli.round().toString());
   late final jual = TextEditingController(text: teksRibuan(widget.barang?.hargaJual ?? 0));
-  late final stok = TextEditingController(text: '${widget.barang?.stok ?? 0}');
   late final minStok = TextEditingController(text: '${widget.barang?.minStok ?? 10}');
   late final isiKotak = TextEditingController(text: _isi(widget.barang?.isiKotak));
   late final isiDus = TextEditingController(text: _isi(widget.barang?.isiDus));
@@ -197,7 +196,7 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
 
   @override
   void dispose() {
-    for (final c in [kode, nama, beli, jual, stok, minStok, isiKotak, isiDus, garansi]) {
+    for (final c in [kode, nama, beli, jual, minStok, isiKotak, isiDus, garansi]) {
       c.dispose();
     }
     _fokusNama.dispose();
@@ -262,8 +261,9 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
       kategori: kategori,
       satuan: satuan,
       kodeSupplier: kodeSupplier,
-      // Barang lama: stok berubah lewat stokBaru di bawah supaya tercatat di kartu stok.
-      stok: edit ? widget.barang!.stok : int.tryParse(stok.text) ?? 0,
+      // Stok tidak diisi di sini: barang baru mulai dari 0, stok bertambah lewat
+      // Pembelian dan diubah lewat Penyesuaian Stok (tercatat di kartu stok).
+      stok: edit ? widget.barang!.stok : 0,
       minStok: int.tryParse(minStok.text) ?? 0,
       hargaBeli: parseAngka(beli.text),
       hargaJual: parseAngka(jual.text),
@@ -273,7 +273,7 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
       hppRata: widget.barang?.hppRata ?? parseAngka(beli.text),
       garansiBulan: int.tryParse(garansi.text) ?? 0,
     );
-    s.simpanBarang(b, kodeLama: widget.barang?.kode, stokBaru: edit ? int.tryParse(stok.text) ?? 0 : null);
+    s.simpanBarang(b, kodeLama: widget.barang?.kode);
     if (!lagi) {
       Navigator.pop(context);
       toast(context, '${b.nama} tersimpan');
@@ -287,7 +287,6 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
       for (final c in [nama, jual, isiKotak, isiDus]) {
         c.clear();
       }
-      stok.text = '0';
     });
     _fokusNama.requestFocus();
     toast(context, '${b.nama} tersimpan. Lanjut isi barang berikutnya.');
@@ -431,31 +430,19 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
               },
             ),
           ),
+          // Stok tidak diisi di form ini: bertambah lewat Pembelian, diubah
+          // lewat Stok Barang > Sesuaikan (tercatat di riwayat mutasi).
           dua(
-            TextFormField(
-              controller: stok,
-              // Mengubah stok barang yang sudah ada = penyesuaian stok (khusus Pemilik).
-              readOnly: edit && AuthScope.read(context).user?.role != 'Owner',
-              inputFormatters: hanyaAngka,
-              decoration: InputDecoration(
-                labelText: edit ? 'Stok' : 'Stok Awal',
-                suffixText: satuan,
-                helperText: edit ? 'Perubahan stok dicatat di riwayat mutasi' : null,
-              ),
-            ),
             TextFormField(
               controller: minStok,
               inputFormatters: hanyaAngka,
-              decoration: const InputDecoration(labelText: 'Minimal Stok'),
+              decoration: InputDecoration(
+                labelText: 'Minimal Stok',
+                suffixText: satuan,
+                helperText: edit ? 'Stok sekarang: ${angka(widget.barang!.stok)} $satuan' : 'Stok bertambah lewat Pembelian',
+              ),
               validator: _wajib,
             ),
-          ),
-          // Kotak / Dus: beli atau jual per kotak/dus, stok tetap dihitung dalam satuan dasar.
-          dua(
-            _isiField(isiKotak, 'Kotak', enabled: satuan != 'Kotak'),
-            _isiField(isiDus, 'Dus', enabled: satuan != 'Dus'),
-          ),
-          dua(
             TextFormField(
               controller: garansi,
               inputFormatters: hanyaAngka,
@@ -467,7 +454,15 @@ class _BarangFormDialogState extends State<BarangFormDialog> {
               ),
               validator: (v) => (int.tryParse(v ?? '') ?? 0) > 120 ? 'Maksimal 120 bulan' : null,
             ),
-            InputDecorator(
+          ),
+          // Kotak / Dus: beli atau jual per kotak/dus, stok tetap dihitung dalam satuan dasar.
+          dua(
+            _isiField(isiKotak, 'Kotak', enabled: satuan != 'Kotak'),
+            _isiField(isiDus, 'Dus', enabled: satuan != 'Dus'),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: InputDecorator(
               decoration: const InputDecoration(
                 labelText: 'HPP Rata-rata',
                 helperText: 'Dihitung otomatis dari pembelian (rata-rata tertimbang)',

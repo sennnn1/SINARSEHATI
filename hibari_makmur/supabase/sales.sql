@@ -6,7 +6,7 @@
 --   salesman                : data salesman; login memakai akun di tabel pengguna (id_pengguna)
 --   kunjungan               : check-in / check-out salesman di outlet (waktu + GPS)
 --   kunjungan_aktivitas     : catatan aktivitas salesman selama kunjungan (1 kunjungan, banyak aktivitas)
---   pesanan_penjualan       : pesanan pelanggan yang diambil salesman (status Baru/Diproses/Dibatalkan)
+--   pesanan_penjualan       : pesanan pelanggan yang diambil salesman (status Baru/Pending/Diproses/Dibatalkan)
 --   pesanan_penjualan_item  : barang dalam pesanan (qty & harga per satuan, isi dus/kotak)
 --
 -- Alur penjualan grosir: salesman mencatat pesanan penjualan -> Owner/Admin
@@ -175,7 +175,7 @@ create table if not exists public.pesanan_penjualan (
   kode_salesman   varchar(10) not null,                  -- salesman yang mengambil pesanan
   kode_pelanggan  varchar(10) not null,                  -- outlet yang memesan
   tanggal         timestamptz not null default now(),
-  status          varchar(10) not null default 'Baru' check (status in ('Baru', 'Diproses', 'Dibatalkan')),
+  status          varchar(10) not null default 'Baru',      -- Baru / Pending / Diproses / Dibatalkan (lihat constraint di bawah)
   catatan         text not null default '',
   diskon          numeric(14, 2) not null default 0 check (diskon >= 0),  -- potongan seluruh pesanan (rupiah)
   kode_kunjungan  varchar(10),
@@ -191,6 +191,13 @@ create table if not exists public.pesanan_penjualan (
   constraint pesanan_penjualan_diproses_oleh_fkey foreign key (diproses_oleh)
     references public.pengguna (id) on delete set null
 );
+
+-- Pending: pesanan ditunda Admin (mis. stok kosong) beserta alasannya; nanti
+-- tetap bisa diproses atau dibatalkan. Database lama: constraint status diganti.
+alter table public.pesanan_penjualan add column if not exists alasan_pending varchar(200) not null default '';
+alter table public.pesanan_penjualan drop constraint if exists pesanan_penjualan_status_check;
+alter table public.pesanan_penjualan add constraint pesanan_penjualan_status_check
+  check (status in ('Baru', 'Pending', 'Diproses', 'Dibatalkan'));
 
 create index if not exists pesanan_penjualan_status_idx on public.pesanan_penjualan (status, tanggal desc);
 create index if not exists pesanan_penjualan_salesman_idx on public.pesanan_penjualan (kode_salesman);
@@ -613,6 +620,77 @@ revoke all on function public.bantu_check_out_kunjungan(text, text) from public;
 grant execute on function public.bantu_check_out_kunjungan(text, text) to authenticated;
 grant execute on function public.tambah_aktivitas_kunjungan(text, text) to authenticated;
 grant execute on function public.simpan_pesanan_penjualan(text, text, text, jsonb, numeric, text, integer) to authenticated;
+
+-- ------------------------------------------------- pisah_pesanan_pending
+-- Admin memilih sebagian barang pesanan untuk dipending (mis. stok kosong).
+-- Barang terpilih (p_posisi = urutan ke-0,1,.. seperti tampil di aplikasi)
+-- dipindah ke pesanan baru berstatus Pending dengan kode_pesanan_asal = pesanan
+-- lama; sisanya tetap di pesanan lama untuk diproses jadi penjualan.
+-- Mengembalikan nomor pesanan pending yang baru.
+alter table public.pesanan_penjualan add column if not exists kode_pesanan_asal varchar(10);
+do $$ begin
+  alter table public.pesanan_penjualan add constraint pesanan_penjualan_kode_pesanan_asal_fkey
+    foreign key (kode_pesanan_asal) references public.pesanan_penjualan (kode) on update cascade on delete set null;
+exception when duplicate_object then null; end $$;
+
+create or replace function public.pisah_pesanan_pending(
+  p_kode   text,
+  p_posisi integer[],
+  p_alasan text default ''
+) returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  ps      public.pesanan_penjualan;
+  v_total integer;
+  v_pilih integer;
+  v_n     integer;
+  v_kode  text;
+begin
+  if public.peran_saya() not in ('Owner', 'Admin') then
+    raise exception 'Hanya Owner/Admin yang boleh memending pesanan.';
+  end if;
+  select * into ps from public.pesanan_penjualan where kode = p_kode for update;
+  if not found or ps.status not in ('Baru', 'Pending') then
+    raise exception 'Pesanan % sudah diproses atau dibatalkan pengguna lain. Muat ulang halaman.', p_kode;
+  end if;
+  select count(*) into v_total from public.pesanan_penjualan_item where kode_pesanan = p_kode;
+  select count(distinct x) into v_pilih from unnest(coalesce(p_posisi, '{}')) x where x >= 0 and x < v_total;
+  if v_pilih = 0 then
+    raise exception 'Pilih barang yang mau dipending.';
+  end if;
+  if v_pilih >= v_total then
+    raise exception 'Semua barang dipilih: pending seluruh pesanan saja.';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('nomor_pesanan_penjualan'));
+  select coalesce(max(substring(kode from 3)::int), 0) + 1 into v_n
+  from public.pesanan_penjualan where kode ~ '^PS[0-9]+$';
+  v_kode := 'PS' || lpad(v_n::text, 5, '0');
+
+  insert into public.pesanan_penjualan
+    (kode, kode_salesman, kode_pelanggan, tanggal, status, catatan, diskon, kode_kunjungan, termin,
+     alasan_pending, diproses_oleh, kode_pesanan_asal)
+  values
+    (v_kode, ps.kode_salesman, ps.kode_pelanggan, ps.tanggal, 'Pending',
+     'Sisa pesanan ' || ps.kode || case when ps.catatan = '' then '' else '. ' || ps.catatan end,
+     0, ps.kode_kunjungan, ps.termin, left(coalesce(trim(p_alasan), ''), 200), auth.uid(), ps.kode);
+
+  update public.pesanan_penjualan_item i
+  set kode_pesanan = v_kode
+  from (
+    select id, row_number() over (order by urutan, id) - 1 as pos
+    from public.pesanan_penjualan_item where kode_pesanan = p_kode
+  ) u
+  where i.id = u.id and u.pos = any(p_posisi);
+
+  return v_kode;
+end $$;
+
+revoke all on function public.pisah_pesanan_pending(text, integer[], text) from public;
+grant execute on function public.pisah_pesanan_pending(text, integer[], text) to authenticated;
 
 -- Nama salesman selalu mengikuti nama akun di menu Pengguna (mis. akun
 -- "TES" yang diganti menjadi "ROLAN").

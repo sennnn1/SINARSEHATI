@@ -743,9 +743,20 @@ class PesananSales {
     this.kodePenjualan,
     this.diprosesOleh,
     this.termin = 0,
+    this.alasanPending = '',
+    this.kodePesananAsal,
   });
 
-  static const statusList = ['Baru', 'Diproses', 'Dibatalkan'];
+  /// Pesanan pending ini pecahan dari pesanan [kodePesananAsal] (sebagian
+  /// barang dipending saat pesanan asal diproses).
+  final String? kodePesananAsal;
+
+  /// Baru -> Diproses / Dibatalkan, atau ditunda dulu (Pending, mis. stok
+  /// belum ada) lalu diproses / dibatalkan belakangan.
+  static const statusList = ['Baru', 'Pending', 'Diproses', 'Dibatalkan'];
+
+  /// Alasan Admin menunda pesanan (status Pending), mis. "Stok kosong".
+  String alasanPending;
 
   /// Pembayaran yang disepakati sales dengan outlet (hari): 0 = Kontan,
   /// 30 / 60 = Kredit. Jadi pilihan awal saat Admin memproses pesanan.
@@ -772,6 +783,10 @@ class PesananSales {
   String? diprosesOleh;
 
   bool get baru => status == 'Baru';
+  bool get pending => status == 'Pending';
+
+  /// Masih bisa diproses atau dibatalkan Admin (Baru atau Pending).
+  bool get menunggu => baru || pending;
   double get subtotal => items.fold(0, (s, i) => s + i.subtotal);
   double get total => subtotal - diskon < 0 ? 0 : subtotal - diskon;
   int get jumlahQty => items.fold(0, (s, i) => s + i.qtyDasar);
