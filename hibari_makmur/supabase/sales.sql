@@ -195,6 +195,58 @@ create table if not exists public.pesanan_penjualan (
 -- Pending: pesanan ditunda Admin (mis. stok kosong) beserta alasannya; nanti
 -- tetap bisa diproses atau dibatalkan. Database lama: constraint status diganti.
 alter table public.pesanan_penjualan add column if not exists alasan_pending varchar(200) not null default '';
+-- Database yang dulu tabelnya bernama pesanan_sales masih membawa constraint
+-- lama "pesanan_sales_status_check" (tanpa 'Pending'), jadi ikut dihapus.
+alter table public.pesanan_penjualan drop constraint if exists pesanan_sales_status_check;
+
+-- Sisa nama lama pesanan_sales_* (constraint, index, trigger) diganti ke nama
+-- baru pesanan_penjualan_*; kalau versi barunya sudah ada, yang lama (dobel)
+-- dihapus. Aturannya sama persis, data tidak berubah. Aman dijalankan ulang.
+do $$
+declare
+  r record;
+begin
+  for r in select * from (values
+    ('pesanan_penjualan',      'pesanan_sales_pkey',                  'pesanan_penjualan_pkey'),
+    ('pesanan_penjualan',      'pesanan_sales_diproses_oleh_fkey',    'pesanan_penjualan_diproses_oleh_fkey'),
+    ('pesanan_penjualan',      'pesanan_sales_diskon_check',          'pesanan_penjualan_diskon_check'),
+    ('pesanan_penjualan',      'pesanan_sales_kode_kunjungan_fkey',   'pesanan_penjualan_kode_kunjungan_fkey'),
+    ('pesanan_penjualan',      'pesanan_sales_kode_pelanggan_fkey',   'pesanan_penjualan_kode_pelanggan_fkey'),
+    ('pesanan_penjualan_item', 'pesanan_sales_item_pkey',             'pesanan_penjualan_item_pkey'),
+    ('pesanan_penjualan_item', 'pesanan_sales_item_diskon_check',     'pesanan_penjualan_item_diskon_check'),
+    ('pesanan_penjualan_item', 'pesanan_sales_item_isi_check',        'pesanan_penjualan_item_isi_check'),
+    ('pesanan_penjualan_item', 'pesanan_sales_item_qty_check',        'pesanan_penjualan_item_qty_check'),
+    ('pesanan_penjualan_item', 'pesanan_sales_item_kode_barang_fkey', 'pesanan_penjualan_item_kode_barang_fkey'),
+    ('pesanan_penjualan_item', 'pesanan_sales_item_kode_pesanan_fkey','pesanan_penjualan_item_kode_pesanan_fkey')
+  ) v(tabel, lama, baru) loop
+    if exists (select 1 from pg_constraint
+               where conrelid = to_regclass('public.' || r.tabel) and conname = r.lama) then
+      if exists (select 1 from pg_constraint
+                 where conrelid = to_regclass('public.' || r.tabel) and conname = r.baru) then
+        execute format('alter table public.%I drop constraint %I', r.tabel, r.lama);
+      else
+        execute format('alter table public.%I rename constraint %I to %I', r.tabel, r.lama, r.baru);
+      end if;
+    end if;
+  end loop;
+
+  if to_regclass('public.pesanan_sales_status_idx') is not null then
+    if to_regclass('public.pesanan_penjualan_status_idx') is not null then
+      drop index public.pesanan_sales_status_idx;
+    else
+      alter index public.pesanan_sales_status_idx rename to pesanan_penjualan_status_idx;
+    end if;
+  end if;
+  if to_regclass('public.pesanan_sales_item_kode_idx') is not null then
+    if to_regclass('public.pesanan_penjualan_item_kode_idx') is not null then
+      drop index public.pesanan_sales_item_kode_idx;
+    else
+      alter index public.pesanan_sales_item_kode_idx rename to pesanan_penjualan_item_kode_idx;
+    end if;
+  end if;
+end $$;
+-- Trigger lama dobel dengan pesanan_penjualan_diubah_pada (dibuat di bawah).
+drop trigger if exists pesanan_sales_diubah_pada on public.pesanan_penjualan;
 alter table public.pesanan_penjualan drop constraint if exists pesanan_penjualan_status_check;
 alter table public.pesanan_penjualan add constraint pesanan_penjualan_status_check
   check (status in ('Baru', 'Pending', 'Diproses', 'Dibatalkan'));
