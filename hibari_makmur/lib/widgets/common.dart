@@ -807,6 +807,36 @@ Future<bool> konfirmasi(BuildContext context, String pesan, {String tombol = 'Ha
   return ok ?? false;
 }
 
+/// Menjalankan [kerja] sambil menampilkan tanda loading [pesan] yang menutup
+/// layar (tidak bisa diklik dua kali), lalu menutupnya lagi setelah selesai.
+Future<T> denganLoading<T>(BuildContext context, String pesan, Future<T> Function() kerja) async {
+  final nav = Navigator.of(context, rootNavigator: true);
+  var tampil = true;
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    useRootNavigator: true,
+    builder: (_) => PopScope(
+      canPop: false,
+      child: Dialog(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+            const SizedBox(width: 16),
+            Flexible(child: Text(pesan)),
+          ]),
+        ),
+      ),
+    ),
+  ).whenComplete(() => tampil = false);
+  try {
+    return await kerja();
+  } finally {
+    if (tampil && nav.mounted) nav.pop();
+  }
+}
+
 void toast(BuildContext context, String pesan, {bool error = false, SnackBarAction? aksi}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()

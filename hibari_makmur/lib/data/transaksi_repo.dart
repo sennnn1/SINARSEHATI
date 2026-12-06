@@ -41,6 +41,27 @@ class TransaksiRepo {
   Future<String> simpan(Transaksi t, {required bool penjualan, String? kodePihak}) async {
     final kode = await _db.rpc('simpan_transaksi', params: {
       'p_jenis': penjualan ? 'penjualan' : 'pembelian',
+      ..._paramFaktur(t, kodePihak),
+      'p_kode_pesanan': t.kodePesanan,
+    });
+    return kode as String;
+  }
+
+  /// Memproses pesanan sales [kodePesanan] jadi penjualan [t] dalam satu
+  /// panggilan & satu transaksi database (lihat proses_pesanan_penjualan di
+  /// sales.sql). Barang di [posisiPending] dipisah ke pesanan Pending baru.
+  Future<({String penjualan, String? pending})> prosesPesanan(String kodePesanan, Transaksi t,
+      {String? kodePihak, List<int> posisiPending = const [], String alasanPending = ''}) async {
+    final v = await _db.rpc('proses_pesanan_penjualan', params: {
+      'p_kode': kodePesanan,
+      ..._paramFaktur(t, kodePihak),
+      'p_posisi': posisiPending,
+      'p_alasan': alasanPending,
+    }) as Map<String, dynamic>;
+    return (penjualan: v['penjualan'] as String, pending: v['pending'] as String?);
+  }
+
+  static Map<String, dynamic> _paramFaktur(Transaksi t, String? kodePihak) => {
       'p_tanggal': _tgl(t.tanggal),
       'p_pihak': t.pihak,
       'p_kode_pihak': kodePihak,
@@ -49,7 +70,6 @@ class TransaksiRepo {
       'p_daerah': t.daerah,
       'p_diskon': t.diskon,
       'p_jatuh_tempo': t.jatuhTempo == null ? null : _tgl(t.jatuhTempo!),
-      'p_kode_pesanan': t.kodePesanan,
       'p_items': [
         for (final i in t.items)
           {
@@ -61,9 +81,7 @@ class TransaksiRepo {
             'diskon': i.diskon,
           },
       ],
-    });
-    return kode as String;
-  }
+    };
 
   Future<void> hapus(String kode) => _db.rpc('hapus_transaksi', params: {'p_kode': kode});
 

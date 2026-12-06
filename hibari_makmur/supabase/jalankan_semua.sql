@@ -1933,6 +1933,72 @@ end $$;
 revoke all on function public.pisah_pesanan_pending(text, integer[], text) from public;
 grant execute on function public.pisah_pesanan_pending(text, integer[], text) to authenticated;
 
+-- ------------------------------------------------- proses_pesanan_penjualan
+-- Tombol Proses di Pesanan Sales dalam SATU panggilan (lebih cepat dari tiga
+-- panggilan terpisah) dan SATU transaksi database: barang terpilih dipisah ke
+-- pesanan Pending (opsional), pesanan dikunci jadi Diproses, lalu faktur
+-- penjualan dibuat lewat simpan_transaksi. Kalau satu langkah gagal (mis. stok
+-- kurang), semuanya batal dan pesanan kembali seperti semula.
+-- p_items = barang yang diproses (selain yang dipending), format simpan_transaksi.
+-- Mengembalikan {"penjualan": "PJ...", "pending": "PS..." atau null}.
+create or replace function public.proses_pesanan_penjualan(
+  p_kode         text,
+  p_tanggal      date,
+  p_pihak        text,
+  p_status       text,
+  p_catatan      text,
+  p_items        jsonb,
+  p_daerah       text default '',
+  p_diskon       numeric default 0,
+  p_kode_pihak   text default null,
+  p_jatuh_tempo  date default null,
+  p_posisi       integer[] default '{}',
+  p_alasan       text default ''
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_status    text;
+  v_pending   text;
+  v_penjualan text;
+begin
+  if public.peran_saya() not in ('Owner', 'Admin') then
+    raise exception 'Hanya Owner/Admin yang boleh memproses pesanan.';
+  end if;
+  select status into v_status from public.pesanan_penjualan where kode = p_kode for update;
+  if not found or v_status not in ('Baru', 'Pending') then
+    raise exception 'Pesanan % sudah diproses atau dibatalkan pengguna lain. Muat ulang halaman.', p_kode;
+  end if;
+
+  if coalesce(array_length(p_posisi, 1), 0) > 0 then
+    v_pending := public.pisah_pesanan_pending(p_kode, p_posisi, p_alasan);
+  end if;
+
+  update public.pesanan_penjualan
+  set status = 'Diproses', diproses_oleh = auth.uid()
+  where kode = p_kode;
+
+  v_penjualan := public.simpan_transaksi(
+    p_jenis        => 'penjualan',
+    p_tanggal      => p_tanggal,
+    p_pihak        => p_pihak,
+    p_status       => p_status,
+    p_catatan      => p_catatan,
+    p_items        => p_items,
+    p_daerah       => p_daerah,
+    p_diskon       => p_diskon,
+    p_kode_pihak   => p_kode_pihak,
+    p_jatuh_tempo  => p_jatuh_tempo,
+    p_kode_pesanan => p_kode);
+
+  return jsonb_build_object('penjualan', v_penjualan, 'pending', v_pending);
+end $$;
+
+revoke all on function public.proses_pesanan_penjualan(text, date, text, text, text, jsonb, text, numeric, text, date, integer[], text) from public;
+grant execute on function public.proses_pesanan_penjualan(text, date, text, text, text, jsonb, text, numeric, text, date, integer[], text) to authenticated;
+
 -- Nama salesman selalu mengikuti nama akun di menu Pengguna (mis. akun
 -- "TES" yang diganti menjadi "ROLAN").
 create or replace function public.samakan_nama_salesman()

@@ -593,8 +593,18 @@ class AppState extends ChangeNotifier {
   /// Menyimpan penjualan. Mengembalikan pesan error, atau null kalau berhasil.
   /// Dengan Supabase, nomor faktur [Transaksi.kode] diganti nomor dari database.
   Future<String?> tambahPenjualan(Transaksi t) async {
+    final kurang = _cekStokPenjualan(t.items);
+    if (kurang != null) return kurang;
+    final err = await _simpanKeDb(t, penjualan: true);
+    if (err != null) return err;
+    _terapkanPenjualan(t);
+    return null;
+  }
+
+  /// Pesan kalau ada barang yang tidak ada / stoknya kurang untuk [items].
+  String? _cekStokPenjualan(List<ItemTransaksi> items) {
     final butuh = <String, int>{};
-    for (final i in t.items) {
+    for (final i in items) {
       butuh[i.kodeBarang] = (butuh[i.kodeBarang] ?? 0) + i.qtyDasar;
     }
     for (final e in butuh.entries) {
@@ -604,8 +614,11 @@ class AppState extends ChangeNotifier {
         return 'Stok ${b.nama} tidak cukup (tersedia ${b.stok} ${b.satuan})';
       }
     }
-    final err = await _simpanKeDb(t, penjualan: true);
-    if (err != null) return err;
+    return null;
+  }
+
+  /// Penjualan yang sudah tersimpan: kurangi stok & masukkan ke daftar.
+  void _terapkanPenjualan(Transaksi t) {
     for (final i in t.items) {
       final b = cariBarang(i.kodeBarang)!;
       // HPP rata-rata saat dijual & akhir garansi, sama seperti simpan_transaksi di database.
@@ -618,7 +631,6 @@ class AppState extends ChangeNotifier {
     }
     penjualan.add(t);
     notifyListeners();
-    return null;
   }
 
   /// Menyimpan pembelian. Mengembalikan pesan error, atau null kalau berhasil.
@@ -1208,21 +1220,6 @@ class AppState extends ChangeNotifier {
       if (b == null) return 'Barang ${e.key} tidak ada di data barang.';
       if (b.stok < e.value) return 'Stok ${b.nama} tidak cukup (butuh ${e.value}, stok ${b.stok} ${b.satuan}).';
     }
-    final statusAwal = p.status;
-    if (posisi.isNotEmpty) {
-      final err = await _pisahPending(p, posisi, alasanPending, oleh);
-      if (err != null) return err;
-    }
-    // Pesanan "diambil" dulu supaya admin lain tidak memprosesnya bersamaan.
-    if (r != null) {
-      try {
-        if (!await r.klaimPesanan(p.kode, oleh)) {
-          return 'Pesanan ${p.kode} sudah diproses atau dibatalkan pengguna lain. Muat ulang halaman.';
-        }
-      } catch (e) {
-        return pesanErrorSales(e);
-      }
-    }
     final t = Transaksi(
       kode: kodePenjualanBaru,
       tanggal: DateUtils.dateOnly(DateTime.now()),
@@ -1234,30 +1231,41 @@ class AppState extends ChangeNotifier {
       jatuhTempo: statusBayar == 'Lunas' ? null : jatuhTempo,
       catatan: 'Dari pesanan ${p.kode} (sales ${p.sales})${p.catatan.isEmpty ? '' : '. ${p.catatan}'}',
       items: [
-        for (final i in p.items)
-          ItemTransaksi(
-            kodeBarang: i.kodeBarang,
-            namaBarang: i.namaBarang,
-            satuan: i.satuan,
-            qty: i.qty,
-            harga: i.harga,
-            diskon: i.diskon,
-            isi: i.isi,
-            satuanDasar: i.satuanDasar,
-          ),
+        for (final (n, i) in p.items.indexed)
+          if (!posisi.contains(n))
+            ItemTransaksi(
+              kodeBarang: i.kodeBarang,
+              namaBarang: i.namaBarang,
+              satuan: i.satuan,
+              qty: i.qty,
+              harga: i.harga,
+              diskon: i.diskon,
+              isi: i.isi,
+              satuanDasar: i.satuanDasar,
+            ),
       ],
     );
-    final err = await tambahPenjualan(t);
-    if (err != null) {
-      if (r != null) {
-        try {
-          await r.kembalikanStatus(p.kode, statusAwal);
-        } catch (e) {
-          debugPrint('Gagal mengembalikan status pesanan ${p.kode}: $e');
-        }
+    final repo = transaksiRepo;
+    String? kodePending;
+    if (r != null && repo != null) {
+      // Satu panggilan ke database: pisah pending + kunci pesanan + buat faktur
+      // sekaligus. Gagal satu, batal semua (pesanan tetap seperti semula).
+      try {
+        final h = await repo.prosesPesanan(p.kode, t,
+            kodePihak: cariKontak(false, p.outlet)?.kode,
+            posisiPending: posisi,
+            alasanPending: alasanPending);
+        t.kode = h.penjualan;
+        kodePending = h.pending;
+      } catch (e) {
+        return pesanErrorDb(e);
       }
-      return err;
+    } else {
+      // Mode tanpa database (demo / test).
+      if (posisi.isNotEmpty) kodePending = kodePesananBaru;
     }
+    if (posisi.isNotEmpty) _pisahLokal(p, posisi, alasanPending, oleh, kodePending ?? kodePesananBaru);
+    _terapkanPenjualan(t);
     p
       ..status = 'Diproses'
       ..kodePenjualan = t.kode
@@ -1269,18 +1277,8 @@ class AppState extends ChangeNotifier {
   /// Nomor pesanan Pending hasil pemisahan terakhir di [prosesPesanan].
   String? pesananPendingTerakhir;
 
-  Future<String?> _pisahPending(PesananSales p, List<int> posisi, String alasan, String oleh) async {
-    final r = salesRepo;
-    String kode;
-    if (r != null) {
-      try {
-        kode = await r.pisahPending(p.kode, posisi, alasan);
-      } catch (e) {
-        return pesanErrorSales(e);
-      }
-    } else {
-      kode = kodePesananBaru;
-    }
+  /// Memindah barang di [posisi] dari [p] ke pesanan Pending [kode] (data lokal).
+  void _pisahLokal(PesananSales p, List<int> posisi, String alasan, String oleh, String kode) {
     final dipending = [for (final i in posisi) p.items[i]];
     pesananSales.insert(
         0,
@@ -1303,8 +1301,6 @@ class AppState extends ChangeNotifier {
       p.items.removeAt(i);
     }
     pesananPendingTerakhir = kode;
-    notifyListeners();
-    return null;
   }
 
   /// Membatalkan pesanan sales yang masih baru (stok tidak berubah).

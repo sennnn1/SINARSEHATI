@@ -278,12 +278,15 @@ Future<void> prosesPesananDialog(BuildContext context, PesananSales p) async {
     await pendingPesananDialog(context, p);
     return;
   }
-  final err = await s.prosesPesanan(p,
-      statusBayar: hasil.status,
-      oleh: oleh,
-      jatuhTempo: hasil.jatuhTempo,
-      pendingPosisi: hasil.pendingPosisi,
-      alasanPending: hasil.alasan);
+  final err = await denganLoading(
+      context,
+      'Memproses pesanan ${p.kode}...',
+      () => s.prosesPesanan(p,
+          statusBayar: hasil.status,
+          oleh: oleh,
+          jatuhTempo: hasil.jatuhTempo,
+          pendingPosisi: hasil.pendingPosisi,
+          alasanPending: hasil.alasan));
   if (!context.mounted) return;
   final kode = p.kodePenjualan;
   final kodePending = s.pesananPendingTerakhir;
