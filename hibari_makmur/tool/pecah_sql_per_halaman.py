@@ -25,7 +25,7 @@ SUMBER = ['schema.sql', 'pelanggan.sql', 'supplier.sql', 'transaksi.sql', 'pengg
 HALAMAN = [
     ('00_pengguna', 'Menu Pengguna (akun, role Owner/Admin/Sales, akses halaman) + fungsi dasar',
      ['pengguna', 'peran_saya', 'is_owner', 'buat_profil_pengguna', 'jaga_owner_terakhir',
-      'set_diubah_pada', 'rls_auto_enable', 'akses_menu']),
+      'set_diubah_pada', 'rls_auto_enable', 'akses_menu', 'buat_akun_pengguna', 'ganti_password_pengguna']),
     ('01_data_supplier', 'Menu Data Supplier', ['supplier']),
     ('02_data_barang', 'Menu Data Barang (barang, satuan, isi Kotak/Dus)', ['barang', 'isi_satuan']),
     ('03_data_pelanggan', 'Menu Data Pelanggan (titik lokasi & foto toko)',

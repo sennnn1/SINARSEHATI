@@ -201,6 +201,37 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// Owner membuat akun login baru di database, lalu daftar pengguna dimuat ulang.
+  /// Mengembalikan pesan error, atau null kalau berhasil.
+  Future<String?> tambahPenggunaDb(
+      {required String email,
+      required String password,
+      required String nama,
+      required String role,
+      List<String>? aksesMenu}) async {
+    final r = penggunaRepo;
+    if (r == null) return 'Tidak terhubung ke database.';
+    try {
+      await r.buat(email: email, password: password, nama: nama, role: role, aksesMenu: aksesMenu);
+    } catch (e) {
+      return pesanErrorPengguna(e);
+    }
+    await muatPenggunaDariSupabase();
+    return null;
+  }
+
+  /// Owner mengganti password akun [id]. Mengembalikan pesan error, atau null.
+  Future<String?> gantiPasswordDb(String id, String password) async {
+    final r = penggunaRepo;
+    if (r == null) return 'Tidak terhubung ke database.';
+    try {
+      await r.gantiPassword(id, password);
+    } catch (e) {
+      return pesanErrorPengguna(e);
+    }
+    return null;
+  }
+
   /// Mengganti penjualan, pembelian, dan kartu stok dengan isi Supabase.
   Future<void> muatTransaksiDariSupabase() async {
     final r = transaksiRepo;

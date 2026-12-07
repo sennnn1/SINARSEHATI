@@ -6,6 +6,7 @@ import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/charts.dart';
 import '../widgets/common.dart';
+import 'laporan_pages.dart' show cocokTransaksi;
 import 'pesanan_sales_page.dart' show LinkPenjualan;
 
 /// Ringkasan laba kotor (penjualan − HPP) per periode.
@@ -38,6 +39,9 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
   DateTimeRange rentang = rentangBulan(DateTime.now().year, DateTime.now().month);
   String status = 'Semua';
   String rincian = 'Transaksi';
+
+  /// Pencarian di tabel Rincian Laba Kotor (tidak mengubah total & grafik).
+  String cari = '';
 
   @override
   Widget build(BuildContext context) {
@@ -80,6 +84,16 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
     final daerah = perDaerah.values.toList()..sort(urut);
     final rugi = barang.where((b) => b.laba < 0).toList();
 
+    // Baris yang cocok dengan pencarian untuk tabel rincian & Excel.
+    final q = cari.trim().toLowerCase();
+    List<_Rekap> saring(List<_Rekap> d) =>
+        q.isEmpty ? d : [for (final r in d) if ('${r.label} ${r.sub}'.toLowerCase().contains(q)) r];
+    final pjCari = [for (final t in pj) if (cocokTransaksi(s, t, cari, penjualan: true)) t];
+    final barangCari = saring(barang);
+    final kategoriCari = saring(kategori);
+    final pelangganCari = saring(pelanggan);
+    final daerahCari = saring(daerah);
+
     final penjualan = pj.fold<double>(0, (a, t) => a + t.total);
     final hpp = pj.fold<double>(0, (a, t) => a + t.hpp);
     final laba = penjualan - hpp;
@@ -105,7 +119,11 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
           subtitle:
               'Penjualan dikurangi harga pokok (HPP), '
               'periode ${tglBulan(rentang.start)} – ${tglBulan(rentang.end)}',
-          actions: [UnduhExcelButton(onPressed: () => _unduh(context, pj, barang, kategori, pelanggan, daerah))],
+          actions: [
+            UnduhExcelButton(
+              onPressed: () => _unduh(context, pjCari, barangCari, kategoriCari, pelangganCari, daerahCari),
+            ),
+          ],
         ),
         Wrap(
           spacing: 12,
@@ -186,12 +204,23 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
               ),
             ),
             const SizedBox(height: 12),
+            SearchBox(
+              hint: switch (rincian) {
+                'Barang' => 'Cari kode / nama barang',
+                'Kategori' => 'Cari kategori',
+                'Pelanggan' => 'Cari pelanggan',
+                'Daerah' => 'Cari daerah',
+                _ => 'Cari faktur / pelanggan / sales / barang',
+              },
+              onChanged: (v) => setState(() => cari = v),
+            ),
+            const SizedBox(height: 12),
             switch (rincian) {
-              'Barang' => _tabelRekap(barang, 'Barang', kolomKode: true),
-              'Kategori' => _tabelRekap(kategori, 'Kategori'),
-              'Pelanggan' => _tabelRekap(pelanggan, 'Pelanggan', kolomTrx: true),
-              'Daerah' => _tabelRekap(daerah, 'Daerah', kolomTrx: true),
-              _ => _tabelTransaksi(pj),
+              'Barang' => _tabelRekap(barangCari, 'Barang', kolomKode: true),
+              'Kategori' => _tabelRekap(kategoriCari, 'Kategori'),
+              'Pelanggan' => _tabelRekap(pelangganCari, 'Pelanggan', kolomTrx: true),
+              'Daerah' => _tabelRekap(daerahCari, 'Daerah', kolomTrx: true),
+              _ => _tabelTransaksi(pjCari),
             },
           ]),
         ),
@@ -452,7 +481,8 @@ class _LabaKotorPageState extends State<LabaKotorPage> {
       judul: 'Laba Kotor per $rincian',
       subjudul:
           'Periode ${tglBulan(rentang.start)} – ${tglBulan(rentang.end)}'
-          '${status == 'Semua' ? '' : ' · Status $status'}',
+          '${status == 'Semua' ? '' : ' · Status $status'}'
+          '${cari.trim().isEmpty ? '' : ' · Pencarian "${cari.trim()}"'}',
       header: header,
       rows: rows,
       format: format,

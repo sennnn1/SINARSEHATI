@@ -300,14 +300,22 @@ class _TransaksiPageState extends State<TransaksiPage> {
       builder: (_) => TransaksiFormDialog(penjualan: pj),
     );
     if (hasil == null || !context.mounted) return;
-    final t = hasil.t;
-    toast(context, 'Transaksi ${t.kode} tersimpan (${rupiah(t.total)})');
+    final daftar = hasil.daftar;
+    toast(
+      context,
+      daftar.length == 1
+          ? 'Transaksi ${daftar.single.kode} tersimpan (${rupiah(daftar.single.total)})'
+          : '${daftar.length} pembelian tersimpan: ${daftar.map((t) => '${t.kode} (${t.pihak})').join(', ')}',
+    );
     if (!hasil.cetak) return;
-    try {
-      await cetakFaktur(context, t, penjualan: pj);
-    } catch (e) {
-      // Transaksi tetap tersimpan; faktur bisa dicetak ulang dari tombol printer.
-      if (context.mounted) toast(context, 'Faktur belum bisa dicetak: $e', error: true);
+    for (final t in daftar) {
+      if (!context.mounted) return;
+      try {
+        await cetakFaktur(context, t, penjualan: pj);
+      } catch (e) {
+        // Transaksi tetap tersimpan; faktur bisa dicetak ulang dari tombol printer.
+        if (context.mounted) toast(context, 'Faktur belum bisa dicetak: $e', error: true);
+      }
     }
   }
 }
@@ -343,7 +351,9 @@ class _StatusJatuhTempo extends StatelessWidget {
 }
 
 /// Hasil form transaksi: transaksi yang tersimpan dan apakah fakturnya langsung dicetak.
-typedef HasilTransaksi = ({Transaksi t, bool cetak});
+/// Hasil form transaksi: satu transaksi, atau beberapa kalau pembelian berisi
+/// barang dari beberapa supplier (dipecah per supplier).
+typedef HasilTransaksi = ({List<Transaksi> daftar, bool cetak});
 
 /// Angka persen boleh memakai koma, mis. "2,5" (bukan pemisah ribuan).
 double parsePersen(String s) => double.tryParse(s.replaceAll(',', '.').trim()) ?? 0;
@@ -372,6 +382,12 @@ class _BarisItem {
   /// ikut dicatat sebagai pembelian dan tidak menambah stok).
   bool datang = true;
 
+  /// Pembelian / pesanan pembelian: supplier barang di baris ini (satu form
+  /// boleh berisi barang dari beberapa supplier; disimpan terpisah per supplier).
+  String? supplier;
+  final supCtrl = TextEditingController();
+  final supFocus = FocusNode();
+
   int get q => int.tryParse(qty.text) ?? 0;
   int get qDasar => q * isi;
   double get h => parseAngka(harga.text);
@@ -386,6 +402,8 @@ class _BarisItem {
     qty.dispose();
     harga.dispose();
     diskon.dispose();
+    supCtrl.dispose();
+    supFocus.dispose();
   }
 }
 
@@ -432,6 +450,11 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
   final daerah = TextEditingController();
   final diskonFaktur = TextEditingController();
 
+  /// Kolom pelanggan/supplier; dipegang di sini supaya bisa diisi otomatis
+  /// saat barang dipilih di form pembelian.
+  late final pihakCtrl = TextEditingController(text: widget.outletAwal ?? widget.dariPesanan?.supplier ?? '');
+  final pihakFocus = FocusNode();
+
   /// Diskon faktur diisi dalam persen ('%') atau rupiah ('Rp').
   String modeDiskon = '%';
   final rows = <_BarisItem>[_BarisItem()];
@@ -441,6 +464,11 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
   bool get pj => widget.penjualan;
   bool get pesanan => widget.pesanan;
   bool get pesananBeli => widget.pesananPembelian;
+
+  /// Pembelian langsung & pesanan pembelian: supplier dipilih per baris barang
+  /// (bisa beberapa supplier), lalu disimpan terpisah per supplier.
+  /// Penerimaan dari pesanan tetap satu supplier.
+  bool get banyakSupplier => !pj && !pesanan && widget.dariPesanan == null;
 
   /// Status pembayaran & jatuh tempo hanya untuk transaksi (bukan pesanan).
   bool get adaPembayaran => !pesanan && !pesananBeli;
@@ -487,6 +515,8 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     catatan.dispose();
     daerah.dispose();
     diskonFaktur.dispose();
+    pihakCtrl.dispose();
+    pihakFocus.dispose();
     super.dispose();
   }
 
@@ -503,6 +533,11 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     final total = subtotal - potongan;
     final bruto = rows.fold<double>(0, (a, r) => a + r.bruto);
     final hemat = bruto - total;
+    // Banyak supplier: jumlah nomor pesanan/pembelian yang akan dibuat.
+    final jumlahSupplier = {
+      for (final r in rows)
+        if (r.kode != null && r.supplier != null) r.supplier,
+    }.length;
     // Harga terisi otomatis dari Data Barang dan bisa diubah Owner/Admin;
     // Sales tetap memakai harga jual dari Data Barang.
     final bolehUbahHarga = AuthScope.of(context).bolehUbahBarang;
@@ -517,7 +552,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
           : widget.dariPesanan != null
           ? 'Penerimaan Barang — $kode (pesanan ${widget.dariPesanan!.kode})'
           : '${pj ? 'Penjualan' : 'Pembelian'} Baru — $kode',
-      maxWidth: 860,
+      maxWidth: banyakSupplier ? 1000 : 860,
       error: error,
       menyimpan: menyimpan,
       // Transaksi disimpan dulu, lalu dialog cetak faktur langsung terbuka.
@@ -539,6 +574,11 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
             'Total: ${rupiah(total)}',
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.brand),
           ),
+          if (banyakSupplier && jumlahSupplier > 1)
+            Text(
+              'Disimpan jadi $jumlahSupplier ${pesananBeli ? 'pesanan' : 'pembelian'} (satu per supplier)',
+              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+            ),
         ],
       ),
       child: Column(
@@ -554,35 +594,38 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
                   width: lebar(200),
                   child: DateField(label: 'Tanggal', value: tanggal, onChanged: (d) => setState(() => tanggal = d)),
                 ),
-              SizedBox(
-                width: lebar(280),
-                // Bisa diketik untuk mencari; daftar muncul saat kolom diklik.
-                child: Autocomplete<String>(
-                  initialValue: TextEditingValue(text: widget.outletAwal ?? widget.dariPesanan?.supplier ?? ''),
-                  optionsBuilder: (v) {
-                    final q = v.text.trim().toLowerCase();
-                    return daftarPihak.where((p) => p.toLowerCase().contains(q)).take(30);
-                  },
-                  onSelected: (v) => _pilihPihak(s, v),
-                  fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
-                    controller: controller,
-                    focusNode: focus,
-                    onSubmitted: (_) => onSubmit(),
-                    // Nama yang diketik lengkap (tanpa memilih dari daftar) tetap dianggap dipilih.
-                    onChanged: (v) {
-                      final q = v.trim().toLowerCase();
-                      final cocok = daftarPihak.where((p) => p.toLowerCase() == q).firstOrNull;
-                      if (cocok != pihak) _pilihPihak(s, cocok);
+              if (!banyakSupplier)
+                SizedBox(
+                  width: lebar(280),
+                  // Bisa diketik untuk mencari; daftar muncul saat kolom diklik.
+                  child: Autocomplete<String>(
+                    textEditingController: pihakCtrl,
+                    focusNode: pihakFocus,
+                    optionsBuilder: (v) {
+                      final q = v.text.trim().toLowerCase();
+                      return daftarPihak.where((p) => p.toLowerCase().contains(q)).take(30);
                     },
-                    decoration: InputDecoration(
-                      labelText: pesanan ? 'Outlet / Pelanggan' : (pj ? 'Pelanggan' : 'Supplier'),
-                      hintText: 'Ketik nama ${pesanan ? 'outlet' : (pj ? 'pelanggan' : 'supplier')}',
-                      suffixIcon: const Icon(Icons.search, size: 20),
+                    onSelected: (v) => _pilihPihak(s, v),
+                    fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
+                      controller: controller,
+                      focusNode: focus,
+                      onSubmitted: (_) => onSubmit(),
+                      // Nama yang diketik lengkap (tanpa memilih dari daftar) tetap dianggap dipilih.
+                      onChanged: (v) {
+                        final q = v.trim().toLowerCase();
+                        final cocok = daftarPihak.where((p) => p.toLowerCase() == q).firstOrNull;
+                        if (cocok != pihak) _pilihPihak(s, cocok);
+                      },
+                      decoration: InputDecoration(
+                        labelText: pesanan ? 'Outlet / Pelanggan' : (pj ? 'Pelanggan' : 'Supplier'),
+                        hintText: 'Ketik nama ${pesanan ? 'outlet' : (pj ? 'pelanggan' : 'supplier')}',
+                        suffixIcon: const Icon(Icons.search, size: 20),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              if (!pesananBeli)
+              // Banyak supplier: daerah diambil dari data masing-masing supplier.
+              if (!pesananBeli && !banyakSupplier)
                 SizedBox(
                   width: lebar(200),
                   // Terisi otomatis dari daerah pelanggan; bisa diubah (mis. pelanggan UMUM).
@@ -731,17 +774,21 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
 
   static String _labelBarang(Barang b) => '${b.kode} — ${b.nama}';
 
-  /// Barang yang bisa dipilih di form. Penjualan: semua barang. Pembelian /
-  /// pesanan pembelian: hanya barang supplier terpilih (supplier utama di
-  /// Data Barang atau pernah dibeli dari supplier itu); kosong sebelum
-  /// supplier dipilih.
+  /// Barang yang bisa dipilih di form. Penjualan dan pembelian / pesanan
+  /// pembelian (supplier per baris): semua barang. Penerimaan dari pesanan:
+  /// hanya barang supplier pesanan itu (supplier utama di Data Barang atau
+  /// pernah dibeli dari dia).
   List<Barang> _barangPilihan(AppState s) {
-    if (pj) return s.barang;
     final sup = pihak;
-    if (sup == null) return const [];
+    if (pj || banyakSupplier || sup == null) return s.barang;
     final per = s.supplierPerBarang;
     return [for (final b in s.barang) if (per[b.kode]?.contains(sup) ?? false) b];
   }
+
+  /// Supplier barang [b]: supplier utama di Data Barang, atau yang pernah memasoknya.
+  static String? _supplierBarang(AppState s, Barang b) =>
+      s.supplier.where((k) => k.kode == b.kodeSupplier).firstOrNull?.nama ??
+      s.supplierPerBarang[b.kode]?.firstOrNull;
 
   Widget _baris(AppState s, int i, _BarisItem r, bool bolehUbahHarga) {
     final b = r.kode == null ? null : s.cariBarang(r.kode!);
@@ -760,13 +807,23 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
             : daftar.where((e) => e.kode.toLowerCase().contains(q) || e.nama.toLowerCase().contains(q));
         return hasil.take(30);
       },
-      onSelected: (b) => setState(() {
-        r.kode = b.kode;
-        r.satuan = b.satuan;
-        r.isi = 1;
-        r.harga.text = teksRibuan(pj ? b.hargaJual : b.hargaBeli);
-        if (identical(r, rows.last)) rows.add(_BarisItem());
-      }),
+      onSelected: (b) {
+        setState(() {
+          r.kode = b.kode;
+          r.satuan = b.satuan;
+          r.isi = 1;
+          r.harga.text = teksRibuan(pj ? b.hargaJual : b.hargaBeli);
+          if (identical(r, rows.last)) rows.add(_BarisItem());
+          // Supplier baris terisi otomatis dari barangnya (masih bisa diganti).
+          if (banyakSupplier) {
+            final nama = _supplierBarang(s, b);
+            if (nama != null) {
+              r.supplier = nama;
+              r.supCtrl.text = nama;
+            }
+          }
+        });
+      },
       fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
         controller: controller,
         focusNode: focus,
@@ -779,10 +836,10 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
           hintText: 'Ketik kode / nama barang',
           helperMaxLines: 2,
           helperText: b == null
-              ? (pj
+              ? (pj || banyakSupplier
                   ? null
                   : pihak == null
-                  ? 'Pilih supplier dulu'
+                  ? 'Pilih barang, supplier terisi otomatis'
                   : daftar.isEmpty
                   ? 'Supplier ini belum punya daftar barang (atur di Data Supplier)'
                   : null)
@@ -790,6 +847,34 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
         ),
       ),
     );
+    final daftarSupplier = [for (final k in s.supplier) k.nama];
+    final supplierField = !banyakSupplier
+        ? null
+        : Autocomplete<String>(
+            textEditingController: r.supCtrl,
+            focusNode: r.supFocus,
+            optionsBuilder: (v) {
+              final q = v.text.trim().toLowerCase();
+              return daftarSupplier.where((p) => p.toLowerCase().contains(q)).take(30);
+            },
+            onSelected: (v) => setState(() => r.supplier = v),
+            fieldViewBuilder: (context, controller, focus, onSubmit) => TextField(
+              controller: controller,
+              focusNode: focus,
+              onSubmitted: (_) => onSubmit(),
+              // Nama yang diketik lengkap tetap dianggap dipilih.
+              onChanged: (v) {
+                final q = v.trim().toLowerCase();
+                final cocok = daftarSupplier.where((p) => p.toLowerCase() == q).firstOrNull;
+                if (cocok != r.supplier) setState(() => r.supplier = cocok);
+              },
+              decoration: InputDecoration(
+                labelText: 'Supplier',
+                hintText: 'Ketik supplier',
+                errorText: b != null && r.supplier == null ? 'Pilih supplier' : null,
+              ),
+            ),
+          );
     final satuan = b == null ? null : r.satuan ?? b.satuan;
     final isi = b == null ? 1 : b.isiSatuan(satuan!);
     // Barang yang punya Kotak/Dus: satuan dipilih langsung di kolom Qty.
@@ -932,6 +1017,7 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 barang,
+                if (supplierField != null) ...[const SizedBox(height: 10), supplierField],
                 const SizedBox(height: 10),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -958,6 +1044,10 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(flex: 5, child: barang),
+              if (supplierField != null) ...[
+                const SizedBox(width: 8),
+                Expanded(flex: 4, child: supplierField),
+              ],
               const SizedBox(width: 8),
               Expanded(flex: 3, child: qty),
               const SizedBox(width: 8),
@@ -984,10 +1074,12 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
     final bolehUbahHarga = AuthScope.read(context).bolehUbahBarang;
     String? err;
     final items = <ItemTransaksi>[];
+    // Banyak supplier: barang dikelompokkan per supplier (urutan tetap).
+    final perSupplier = <String, List<ItemTransaksi>>{};
     if (adaPembayaran && status != 'Lunas' && jatuhTempo.isBefore(tanggal)) {
       err = 'Jatuh tempo tidak boleh sebelum tanggal transaksi.';
     }
-    if (pihak == null) {
+    if (pihak == null && !banyakSupplier) {
       err = pesanan
           ? 'Pilih outlet dari daftar pelanggan. Outlet baru ditambahkan lewat check-in atau menu Data Pelanggan.'
           : 'Pilih ${pj ? 'pelanggan' : 'supplier'} terlebih dahulu.';
@@ -1006,8 +1098,8 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
       if (r.q <= 0) err ??= 'Jumlah ${b.nama} harus lebih dari 0.';
       if (harga <= 0) err ??= 'Harga ${b.nama} belum diisi.';
       if (r.dValid == null) err ??= 'Diskon ${b.nama} salah. Isi persen, mis. 10 atau 10+10+10 (maks. 100).';
-      items.add(
-        ItemTransaksi(
+      if (banyakSupplier && r.supplier == null) err ??= 'Pilih supplier untuk ${b.nama}.';
+      final item = ItemTransaksi(
           kodeBarang: b.kode,
           namaBarang: b.nama,
           satuan: isi > 1 ? r.satuan! : b.satuan,
@@ -1017,8 +1109,9 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
           isi: isi,
           satuanDasar: b.satuan,
           hargaPokok: b.hpp * isi,
-        ),
-      );
+        );
+      items.add(item);
+      if (banyakSupplier && r.supplier != null) perSupplier.putIfAbsent(r.supplier!, () => []).add(item);
     }
     if (items.isEmpty) err ??= 'Tambahkan minimal satu barang.';
     final subtotal = items.fold<double>(0, (a, i) => a + i.subtotal);
@@ -1060,6 +1153,11 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
         return;
       }
       Navigator.pop(context, p);
+      return;
+    }
+
+    if (banyakSupplier) {
+      await _simpanPerSupplier(s, perSupplier, subtotal, cetak: cetak);
       return;
     }
 
@@ -1114,7 +1212,103 @@ class _TransaksiFormDialogState extends State<TransaksiFormDialog> {
       });
       return;
     }
-    Navigator.pop(context, (t: t, cetak: cetak));
+    Navigator.pop(context, (daftar: [t], cetak: cetak));
+  }
+
+  /// Pembelian / pesanan pembelian berisi barang beberapa supplier: disimpan
+  /// satu nomor per supplier. Diskon faktur dibagi: persen berlaku untuk tiap
+  /// nomor, rupiah dibagi sebanding subtotalnya. Kalau satu supplier gagal,
+  /// yang sudah tersimpan dikeluarkan dari form dan errornya ditampilkan.
+  Future<void> _simpanPerSupplier(
+    AppState s,
+    Map<String, List<ItemTransaksi>> perSupplier,
+    double subtotal, {
+    required bool cetak,
+  }) async {
+    final potongan = _potongan(subtotal);
+    final grup = perSupplier.entries.toList();
+    var sisaPotongan = potongan;
+    final diskonGrup = <double>[
+      for (final (i, g) in grup.indexed)
+        if (i == grup.length - 1)
+          sisaPotongan
+        else
+          () {
+            final sub = g.value.fold<double>(0, (a, it) => a + it.subtotal);
+            final d = subtotal == 0 ? 0.0 : (potongan * sub / subtotal).roundToDouble();
+            sisaPotongan -= d;
+            return d;
+          }(),
+    ];
+
+    setState(() {
+      menyimpan = true;
+      error = null;
+    });
+    final pesananTersimpan = <PesananPembelian>[];
+    final pembelianTersimpan = <Transaksi>[];
+    final supplierTersimpan = <String>{};
+    String? gagal;
+    for (final (i, g) in grup.indexed) {
+      final String? e;
+      if (pesananBeli) {
+        final p = PesananPembelian(
+          kode: s.kodePesananPembelianBaru,
+          tanggal: tanggal,
+          supplier: g.key,
+          items: g.value,
+          catatan: catatan.text.trim(),
+          diskon: diskonGrup[i],
+        );
+        e = await s.simpanPesananPembelian(p);
+        if (e == null) pesananTersimpan.add(p);
+      } else {
+        final t = Transaksi(
+          kode: s.kodePembelianBaru,
+          tanggal: tanggal,
+          pihak: g.key,
+          items: g.value,
+          status: status,
+          catatan: catatan.text.trim(),
+          daerah: s.rapikanDaerah(s.cariKontak(true, g.key)?.daerah ?? ''),
+          diskon: diskonGrup[i],
+          jatuhTempo: status == 'Lunas' ? null : jatuhTempo,
+        );
+        e = await s.tambahPembelian(t);
+        if (e == null) pembelianTersimpan.add(t);
+      }
+      if (e != null) {
+        gagal = 'Gagal menyimpan untuk ${g.key}: $e';
+        break;
+      }
+      supplierTersimpan.add(g.key);
+    }
+    if (!mounted) return;
+
+    if (gagal == null) {
+      if (pesananBeli) {
+        Navigator.pop(context, pesananTersimpan);
+      } else {
+        Navigator.pop(context, (daftar: pembelianTersimpan, cetak: cetak));
+      }
+      return;
+    }
+    // Sebagian sudah tersimpan: barangnya dikeluarkan dari form supaya tidak dobel.
+    final kodeTersimpan = [
+      for (final p in pesananTersimpan) p.kode,
+      for (final t in pembelianTersimpan) t.kode,
+    ];
+    setState(() {
+      menyimpan = false;
+      for (final r in [...rows]) {
+        if (r.kode != null && supplierTersimpan.contains(r.supplier)) {
+          rows.remove(r);
+          r.dispose();
+        }
+      }
+      if (rows.isEmpty || rows.last.kode != null) rows.add(_BarisItem());
+      error = kodeTersimpan.isEmpty ? gagal : 'Sudah tersimpan: ${kodeTersimpan.join(', ')}. $gagal';
+    });
   }
 }
 

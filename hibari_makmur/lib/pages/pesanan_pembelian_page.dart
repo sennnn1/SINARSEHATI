@@ -172,13 +172,18 @@ class _PesananPembelianPageState extends State<PesananPembelianPage> {
   }
 
   Future<void> _pesananBaru(BuildContext context) async {
-    final p = await showDialog<PesananPembelian>(
+    final daftar = await showDialog<List<PesananPembelian>>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const TransaksiFormDialog(penjualan: false, pesananPembelian: true),
     );
-    if (p == null || !context.mounted) return;
-    toast(context, 'Pesanan ${p.kode} ke ${p.supplier} tersimpan. Stok bertambah saat barang diterima.');
+    if (daftar == null || daftar.isEmpty || !context.mounted) return;
+    toast(
+      context,
+      '${daftar.length == 1 ? 'Pesanan' : '${daftar.length} pesanan'} '
+      '${daftar.map((p) => '${p.kode} ke ${p.supplier}').join(', ')} tersimpan. '
+      'Stok bertambah saat barang diterima.',
+    );
   }
 
   Future<void> _batalkan(BuildContext context, PesananPembelian p) async {
@@ -200,7 +205,7 @@ Future<void> terimaBarang(BuildContext context, PesananPembelian p) async {
     builder: (_) => TransaksiFormDialog(penjualan: false, dariPesanan: p),
   );
   if (hasil == null || !context.mounted) return;
-  final t = hasil.t;
+  final t = hasil.daftar.single;
   toast(context, 'Barang pesanan ${p.kode} diterima sebagai pembelian ${t.kode}; stok bertambah.');
   if (!hasil.cetak) return;
   try {

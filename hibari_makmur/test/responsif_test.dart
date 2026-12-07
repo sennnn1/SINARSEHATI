@@ -59,7 +59,7 @@ void main() {
   setUpAll(_muatFont);
 
   for (final ukuran in _ukuran) {
-    testWidgets('Tidak ada overflow: login, daftar, lupa password di lebar ${ukuran.width.toInt()}', (tester) async {
+    testWidgets('Tidak ada overflow: halaman login di lebar ${ukuran.width.toInt()}', (tester) async {
       tester.view.physicalSize = ukuran;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -70,20 +70,6 @@ void main() {
         await tester.pumpWidget(SinarSehatiApp(state: state, auth: auth));
         await tester.pumpAndSettle();
         _lokasi = 'Login';
-        await tester.ensureVisible(find.text('Daftar sekarang'));
-        await tester.tap(find.text('Daftar sekarang'));
-        await tester.pumpAndSettle();
-        _lokasi = 'Daftar';
-        await tester.tap(find.byIcon(Icons.arrow_back).first);
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Lupa password?'));
-        await tester.tap(find.text('Lupa password?'));
-        await tester.pumpAndSettle();
-        _lokasi = 'Lupa password';
-        await tester.enterText(find.byType(TextFormField).first, 'sales@sinarsehati.id');
-        await tester.ensureVisible(find.text('Kirim Kode'));
-        await tester.tap(find.text('Kirim Kode'));
-        await tester.pumpAndSettle();
       });
       expect(error, isEmpty, reason: error.join('\n'));
     });

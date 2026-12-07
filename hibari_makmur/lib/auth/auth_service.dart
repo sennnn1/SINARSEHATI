@@ -38,19 +38,6 @@ abstract class AuthService extends ChangeNotifier {
 
   Future<void> login(String email, String password);
 
-  /// Mengembalikan true kalau akun perlu verifikasi email dulu sebelum bisa login.
-  Future<bool> daftar({required String nama, required String email, required String password});
-
-  /// Langkah 1 lupa password: kirim kode OTP 6 digit ke email.
-  Future<void> kirimKodeReset(String email);
-
-  /// Langkah 2 lupa password: cocokkan kode lalu simpan password baru.
-  Future<void> resetPassword({
-    required String email,
-    required String kode,
-    required String passwordBaru,
-  });
-
   Future<void> logout();
 
   /// Sales hanya boleh melihat stok: tidak boleh mengubah jumlah stok, data

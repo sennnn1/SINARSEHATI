@@ -107,22 +107,12 @@ void main() {
     final b = _engsel(state);
     final awal = b.stok;
     final hargaPcs = b.hargaBeli;
-    // Form pembelian hanya memuat barang supplier terpilih.
+    // Supplier baris terisi otomatis dari supplier utama barang.
     b.kodeSupplier = state.supplier.first.kode;
     tester.widget<ShellNav>(find.byType(ShellNav)).buka('Pembelian');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Transaksi Baru'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Supplier'), state.supplier.first.nama);
-    await tester.pumpAndSettle();
-    await tester.tapAt(Offset.zero);
-    await tester.pumpAndSettle();
-    // Barang supplier lain tidak muncul di pilihan.
-    final per = state.supplierPerBarang;
-    final lain = state.barang.firstWhere((x) => !(per[x.kode]?.contains(state.supplier.first.nama) ?? false));
-    await tester.enterText(find.widgetWithText(TextField, 'Barang 1'), lain.nama);
-    await tester.pumpAndSettle();
-    expect(find.text('${lain.kode} — ${lain.nama}'), findsNothing);
     await tester.enterText(find.widgetWithText(TextField, 'Barang 1'), b.nama);
     await tester.pumpAndSettle();
     await tester.tap(find.text('${b.kode} — ${b.nama}').last);
@@ -141,6 +131,7 @@ void main() {
     await tester.tap(find.text('Simpan & Cetak'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    expect(state.pembelian.single.pihak, state.supplier.first.nama);
     final it = state.pembelian.single.items.single;
     expect(it.satuan, 'Dus');
     expect(it.isi, 50);

@@ -21,6 +21,7 @@ class LaporanReturPage extends StatefulWidget {
 class _LaporanReturPageState extends State<LaporanReturPage> {
   DateTimeRange rentang = rentangBulan(DateTime.now().year, DateTime.now().month);
   String stok = 'Semua';
+  String cari = '';
 
   static const _stokList = ['Semua', 'Masuk stok', 'Tidak masuk stok'];
 
@@ -32,11 +33,24 @@ class _LaporanReturPageState extends State<LaporanReturPage> {
     final labelPihak = pj ? 'Pelanggan' : 'Supplier';
     String pihak(Retur r) => s.cariTransaksi(r.kodeTransaksi, penjualan: pj)?.pihak ?? '-';
 
+    // Cari: no. retur, no. faktur, pelanggan/supplier, alasan, atau barang.
+    final q = cari.trim().toLowerCase();
+    bool cocok(Retur r) {
+      if (q.isEmpty) return true;
+      bool ada(String v) => v.toLowerCase().contains(q);
+      return ada(r.kode) ||
+          ada(r.kodeTransaksi) ||
+          ada(pihak(r)) ||
+          ada(r.catatan) ||
+          r.items.any((i) => ada(i.kodeBarang) || ada(i.namaBarang));
+    }
+
     final data = s.retur
         .where((r) =>
             r.penjualan == pj &&
             dalamRentang(r.tanggal, rentang) &&
-            (!pj || stok == 'Semua' || (stok == 'Masuk stok') == r.keStok))
+            (!pj || stok == 'Semua' || (stok == 'Masuk stok') == r.keStok) &&
+            cocok(r))
         .toList()
       ..sort((a, b) {
         final c = a.tanggal.compareTo(b.tanggal);
@@ -81,7 +95,8 @@ class _LaporanReturPageState extends State<LaporanReturPage> {
                 namaFile: '$judul ${tgl(rentang.start)} sd ${tgl(rentang.end)}',
                 judul: judul,
                 subjudul: 'Periode ${tglBulan(rentang.start)} – ${tglBulan(rentang.end)}'
-                    '${pj && stok != 'Semua' ? ' · $stok' : ''}',
+                    '${pj && stok != 'Semua' ? ' · $stok' : ''}'
+                    '${q.isEmpty ? '' : ' · Pencarian "${cari.trim()}"'}',
                 header: ['Tanggal', 'No. Retur', 'No. Faktur', labelPihak, 'Jumlah Barang', 'Nilai Retur', 'Stok', 'Alasan'],
                 rows: [
                   for (final r in data)
@@ -110,6 +125,10 @@ class _LaporanReturPageState extends State<LaporanReturPage> {
                 items: _stokList,
                 onChanged: (v) => setState(() => stok = v),
               ),
+            SearchBox(
+              hint: 'Cari no. retur / faktur / $labelPihak / barang'.replaceFirst(labelPihak, labelPihak.toLowerCase()),
+              onChanged: (v) => setState(() => cari = v),
+            ),
           ],
         ),
         const SizedBox(height: 16),

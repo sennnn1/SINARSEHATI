@@ -62,7 +62,7 @@ class _PenggunaPageState extends State<PenggunaPage> {
         PageHeader(
           title: 'Pengguna',
           subtitle: db
-              ? 'Atur role dan setujui akun yang mendaftar'
+              ? 'Buat akun Owner, Admin, dan Sales serta atur aksesnya'
               : 'Kelola akun yang dapat mengakses aplikasi',
           actions: [
             if (db)
@@ -70,13 +70,12 @@ class _PenggunaPageState extends State<PenggunaPage> {
                 onPressed: s.muatPenggunaDariSupabase,
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('Muat Ulang'),
-              )
-            else
-              FilledButton.icon(
-                onPressed: () => showDialog(context: context, builder: (_) => const PenggunaFormDialog()),
-                icon: const Icon(Icons.person_add_alt),
-                label: const Text('Tambah Pengguna'),
               ),
+            FilledButton.icon(
+              onPressed: () => showDialog(context: context, builder: (_) => PenggunaFormDialog(database: db)),
+              icon: const Icon(Icons.person_add_alt),
+              label: const Text('Tambah Pengguna'),
+            ),
           ],
         ),
         if (db && s.errorPengguna != null)
@@ -225,6 +224,8 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
   late final username = TextEditingController(text: widget.pengguna?.username);
   late final nama = TextEditingController(text: widget.pengguna?.nama);
   late final email = TextEditingController(text: widget.pengguna?.email);
+  final password = TextEditingController();
+  final ulangPassword = TextEditingController();
   late String role = widget.pengguna?.role ?? 'Sales';
   late bool aktif = widget.pengguna?.aktif ?? true;
 
@@ -250,6 +251,8 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
     username.dispose();
     nama.dispose();
     email.dispose();
+    password.dispose();
+    ulangPassword.dispose();
     super.dispose();
   }
 
@@ -260,6 +263,7 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
       menyimpan = true;
       error = null;
     });
+    final pwBaru = password.text;
     final e = await s.ubahPenggunaDb(Pengguna(
       id: p.id,
       username: p.username,
@@ -270,6 +274,34 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
       dibuatPada: p.dibuatPada,
       aksesMenu: _aksesDisimpan,
     ));
+    // Password hanya diganti kalau kolom password baru diisi.
+    final ePw = e != null || pwBaru.isEmpty ? null : await s.gantiPasswordDb(p.id!, pwBaru);
+    if (!mounted) return;
+    if (e != null || ePw != null) {
+      setState(() {
+        menyimpan = false;
+        error = e ?? 'Data tersimpan, tapi password gagal diganti: $ePw';
+      });
+      return;
+    }
+    toast(context, pwBaru.isEmpty ? 'Perubahan ${p.email} tersimpan' : 'Perubahan & password baru ${p.email} tersimpan');
+    Navigator.pop(context);
+  }
+
+  Future<void> _tambahDb(AppState s) async {
+    if (!_form.currentState!.validate()) return;
+    setState(() {
+      menyimpan = true;
+      error = null;
+    });
+    final login = emailDariLogin(email.text);
+    final e = await s.tambahPenggunaDb(
+      email: login,
+      password: password.text,
+      nama: nama.text.trim(),
+      role: role,
+      aksesMenu: _aksesDisimpan,
+    );
     if (!mounted) return;
     if (e != null) {
       setState(() {
@@ -278,13 +310,14 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
       });
       return;
     }
-    toast(context, 'Perubahan ${p.email} tersimpan');
+    toast(context, 'Akun $login berhasil dibuat');
     Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.read(context);
+    if (widget.database && widget.pengguna == null) return _bangunTambahDb(s);
     if (widget.database) return _bangunDb(s);
     return FormDialog(
       title: widget.pengguna == null ? 'Tambah Pengguna' : 'Ubah Pengguna',
@@ -361,6 +394,76 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
     );
   }
 
+  /// Owner membuat akun login baru di Supabase; akun langsung aktif.
+  Widget _bangunTambahDb(AppState s) {
+    return FormDialog(
+      title: 'Tambah Pengguna',
+      maxWidth: 520,
+      error: error,
+      menyimpan: menyimpan,
+      onSave: () => _tambahDb(s),
+      child: Form(
+        key: _form,
+        child: Column(children: [
+          TextFormField(
+            controller: nama,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Nama Lengkap'),
+            validator: (v) => (v ?? '').trim().isEmpty ? 'Wajib diisi' : null,
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: email,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Email atau ID untuk login',
+              helperText: 'Contoh: admin@gmail.com, atau ID seperti SLS01',
+            ),
+            validator: (v) {
+              final e = validasiEmailAtauId(v);
+              if (e != null) return e;
+              if (s.penggunaDenganEmail(emailDariLogin(v!)) != null) return 'Email / ID sudah dipakai';
+              return null;
+            },
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: password,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Password (min. 6 karakter)'),
+            validator: validasiPassword,
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: ulangPassword,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Ulangi Password'),
+            validator: (v) => v != password.text ? 'Password tidak sama' : null,
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: role,
+            decoration: const InputDecoration(labelText: 'Role'),
+            items: [for (final r in AppState.roleList) DropdownMenuItem(value: r, child: Text(r))],
+            onChanged: _gantiRole,
+          ),
+          const SizedBox(height: 12),
+          PilihAksesHalaman(role: role, akses: akses, onChanged: (v) => setState(() => akses = v)),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'Akun langsung aktif. Berikan email/ID dan password ini ke orangnya.',
+                style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
   /// Form untuk akun asli di Supabase: email tidak bisa diubah dari sini.
   Widget _bangunDb(AppState s) {
     final kunci = widget.akunSaya;
@@ -404,6 +507,23 @@ class _PenggunaFormDialogState extends State<PenggunaFormDialog> {
             subtitle: const Text('Akun yang tidak aktif tidak bisa login'),
             value: aktif,
             onChanged: kunci ? null : (v) => setState(() => aktif = v),
+          ),
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: password,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Password baru',
+              helperText: 'Kosongkan kalau password tidak diganti',
+            ),
+            validator: (v) => (v ?? '').isEmpty ? null : validasiPassword(v),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: ulangPassword,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Ulangi password baru'),
+            validator: (v) => v != password.text ? 'Password tidak sama' : null,
           ),
           if (kunci)
             const Align(

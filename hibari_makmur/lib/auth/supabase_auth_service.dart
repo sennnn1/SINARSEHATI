@@ -8,16 +8,12 @@ import 'auth_service.dart';
 ///
 /// Persiapan di dashboard Supabase:
 /// 1. Authentication → Providers → Email: aktif.
-/// 2. Authentication → Email Templates → "Reset Password": ganti isinya agar
-///    memuat kode OTP, misalnya: `Kode reset password Anda: {{ .Token }}`
-///    (aplikasi meminta pengguna mengetik kode ini, jadi tidak perlu deep link).
-/// 3. Role & status akun disimpan di tabel `pengguna` (jalankan supabase/pengguna.sql).
+/// 2. Role & status akun disimpan di tabel `pengguna` (jalankan supabase/pengguna.sql).
 ///    Owner mengubahnya dari menu Pengguna di aplikasi. Kalau tabelnya belum ada,
 ///    sementara dipakai role dari user metadata `role`.
 class SupabaseAuthService extends AuthService {
   SupabaseAuthService() {
     _sub = _auth.onAuthStateChange.listen((s) async {
-      if (_sedangReset) return;
       final u = s.session?.user;
       if (u == null) {
         _user = null;
@@ -51,12 +47,8 @@ class SupabaseAuthService extends AuthService {
   /// Alasan akun ditolak masuk (nonaktif / belum disetujui), untuk pesan login.
   String? _alasanTolak;
 
-  /// Selama reset password, verifikasi OTP membuat sesi sementara; jangan
-  /// sampai aplikasi langsung masuk ke dashboard.
-  bool _sedangReset = false;
-
   @override
-  AuthUser? get user => _sedangReset ? null : _user;
+  AuthUser? get user => _user;
 
   @override
   bool get menyiapkan => _menyiapkan;
@@ -142,48 +134,6 @@ class SupabaseAuthService extends AuthService {
         _user = profil;
         notifyListeners();
       });
-
-  @override
-  Future<bool> daftar({required String nama, required String email, required String password}) =>
-      _jalankan(() async {
-        final r = await _auth.signUp(
-          email: email.trim(),
-          password: password,
-          data: {'nama': nama.trim()},
-        );
-        // Jika "Confirm email" aktif, session null sampai email diverifikasi.
-        if (r.session != null) await _auth.signOut();
-        return r.session == null;
-      });
-
-  @override
-  Future<void> kirimKodeReset(String email) =>
-      _jalankan(() => _auth.resetPasswordForEmail(email.trim()));
-
-  @override
-  Future<void> resetPassword({
-    required String email,
-    required String kode,
-    required String passwordBaru,
-  }) async {
-    _sedangReset = true;
-    try {
-      await _jalankan(() async {
-        await _auth.verifyOTP(email: email.trim(), token: kode.trim(), type: sb.OtpType.recovery);
-        await _auth.updateUser(sb.UserAttributes(password: passwordBaru));
-        await _auth.signOut();
-      });
-    } finally {
-      _sedangReset = false;
-      final u = _auth.currentUser;
-      try {
-        _user = u == null ? null : await _muat(u);
-      } catch (_) {
-        _user = null;
-      }
-      notifyListeners();
-    }
-  }
 
   @override
   Future<void> logout() => _jalankan(() => _auth.signOut());

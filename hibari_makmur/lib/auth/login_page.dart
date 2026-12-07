@@ -3,9 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import 'auth_layout.dart';
 import 'auth_service.dart';
-import 'daftar_page.dart';
 import 'demo_auth_service.dart';
-import 'lupa_password_page.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -20,7 +18,6 @@ class _LoginPageState extends State<LoginPage> {
   final _password = TextEditingController();
   bool _loading = false;
   String? _error;
-  String? _info;
 
   @override
   void dispose() {
@@ -34,7 +31,6 @@ class _LoginPageState extends State<LoginPage> {
     setState(() {
       _loading = true;
       _error = null;
-      _info = null;
     });
     try {
       // Kalau berhasil, AuthGate otomatis berpindah ke dashboard.
@@ -44,17 +40,6 @@ class _LoginPageState extends State<LoginPage> {
       if (mounted) setState(() => _error = e.pesan);
     } finally {
       if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  /// Membuka halaman lain dan menampilkan pesan yang dikembalikan (mis. "Password berhasil diubah").
-  Future<void> _buka(Widget page) async {
-    final pesan = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => page));
-    if (pesan != null && mounted) {
-      setState(() {
-        _info = pesan;
-        _error = null;
-      });
     }
   }
 
@@ -73,7 +58,6 @@ class _LoginPageState extends State<LoginPage> {
                 sorot: 'Sinar Sehati',
                 deskripsi: 'Silakan login untuk mengakses akun Anda dan kelola toko dengan lebih mudah.',
               ),
-              if (_info != null) PesanBox(_info!, sukses: true),
               if (_error != null) PesanBox(_error!),
               TextFormField(
                 controller: _email,
@@ -91,27 +75,13 @@ class _LoginPageState extends State<LoginPage> {
                 validator: (v) => (v ?? '').isEmpty ? 'Password wajib diisi' : null,
                 onSubmitted: (_) => _login(),
               ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => _buka(LupaPasswordPage(emailAwal: _email.text.trim())),
-                  child: const Text('Lupa password?', style: TextStyle(color: AppColors.text)),
-                ),
-              ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 16),
               AuthButton(label: 'Login', icon: Icons.arrow_forward, loading: _loading, onPressed: _login),
-              const Pemisah(),
-              Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text('Belum punya akun? ', style: TextStyle(color: AppColors.muted)),
-                  InkWell(
-                    onTap: () => _buka(const DaftarPage()),
-                    child: const Text('Daftar sekarang',
-                        style: TextStyle(color: AppColors.brand, fontWeight: FontWeight.w600)),
-                  ),
-                ],
+              const SizedBox(height: 16),
+              const Text(
+                'Belum punya akun atau lupa password? Hubungi Owner.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.muted, fontSize: 13),
               ),
               if (auth.isDemo) ...[
                 const SizedBox(height: 28),

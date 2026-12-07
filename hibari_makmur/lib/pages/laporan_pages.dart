@@ -219,6 +219,7 @@ class _TransaksiBulan extends StatefulWidget {
 
 class _TransaksiBulanState extends State<_TransaksiBulan> {
   String jenis = 'Semua';
+  String cari = '';
 
   @override
   Widget build(BuildContext context) {
@@ -227,7 +228,8 @@ class _TransaksiBulanState extends State<_TransaksiBulan> {
     final data = [
       if (jenis != 'Pembelian') for (final t in s.dalam(s.penjualan, r)) (t: t, pj: true),
       if (jenis != 'Penjualan') for (final t in s.dalam(s.pembelian, r)) (t: t, pj: false),
-    ]..sort((a, b) {
+    ].where((e) => cocokTransaksi(s, e.t, cari, penjualan: e.pj)).toList()
+      ..sort((a, b) {
         final c = a.t.tanggal.compareTo(b.t.tanggal);
         return c != 0 ? c : a.t.kode.compareTo(b.t.kode);
       });
@@ -247,6 +249,11 @@ class _TransaksiBulanState extends State<_TransaksiBulan> {
         IconButton(tooltip: 'Tutup', onPressed: widget.onTutup, icon: const Icon(Icons.close)),
       ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SearchBox(
+          hint: 'Cari kode / pelanggan / supplier / barang',
+          onChanged: (v) => setState(() => cari = v),
+        ),
+        const SizedBox(height: 12),
         Wrap(spacing: 16, runSpacing: 4, children: [
           if (jenis != 'Pembelian') Text('Penjualan: ${rupiah(totPj)}', style: const TextStyle(color: AppColors.green)),
           if (jenis != 'Penjualan') Text('Pembelian: ${rupiah(totPb)}', style: const TextStyle(color: AppColors.blue)),
@@ -308,6 +315,7 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
   DateTimeRange rentang = rentangBulan(DateTime.now().year, DateTime.now().month);
   String status = 'Semua';
   String daerah = 'Semua Daerah';
+  String cari = '';
 
   @override
   Widget build(BuildContext context) {
@@ -319,7 +327,8 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
             .where(
               (t) =>
                   (status == 'Semua' || t.status == status) &&
-                  (daerah == 'Semua Daerah' || s.daerahTransaksi(t, penjualan: pj) == daerah),
+                  (daerah == 'Semua Daerah' || s.daerahTransaksi(t, penjualan: pj) == daerah) &&
+                  cocokTransaksi(s, t, cari, penjualan: pj),
             )
             .toList()
           ..sort((a, b) => a.tanggal.compareTo(b.tanggal));
@@ -356,7 +365,8 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
                 subjudul:
                     'Periode ${tglBulan(rentang.start)} – ${tglBulan(rentang.end)}'
                     '${status == 'Semua' ? '' : ' · Status $status'}'
-                    '${daerah == 'Semua Daerah' ? '' : ' · Daerah $daerah'}',
+                    '${daerah == 'Semua Daerah' ? '' : ' · Daerah $daerah'}'
+                    '${cari.trim().isEmpty ? '' : ' · Pencarian "${cari.trim()}"'}',
                 header: ['Tanggal', 'No. Faktur', labelPihak, 'Daerah', 'Jumlah Item', 'Diskon', 'Total', 'Status', if (pj) 'Sales'],
                 rows: [
                   for (final t in data)
@@ -395,6 +405,10 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
               items: ['Semua Daerah', ...daftarDaerah],
               onChanged: (v) => setState(() => daerah = v),
             ),
+            SearchBox(
+              hint: pj ? 'Cari kode / pelanggan / sales / barang' : 'Cari kode / supplier / barang',
+              onChanged: (v) => setState(() => cari = v),
+            ),
           ],
         ),
         const SizedBox(height: 16),
@@ -422,79 +436,76 @@ class _LaporanTransaksiPageState extends State<LaporanTransaksiPage> {
           ],
         ),
         const SizedBox(height: 16),
-        TwoColumn(
-          leftFlex: 3,
-          rightFlex: 2,
-          left: SectionCard(
-            title: 'Daftar Transaksi',
-            trailing: const Text('Klik baris untuk detail', style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
-            child: SimpleTable(
-              perPage: 20,
-              emptyText: 'Tidak ada transaksi pada periode ini',
-              columns: [
-                kol('No'),
-                kol('Tanggal'),
-                kol('Kode'),
-                kol(labelPihak),
-                if (pj) kol('Sales'),
-                if (diskon > 0) kol('Diskon', angka: true),
-                kol('Total', angka: true),
-                kol('Status'),
-              ],
-              rows: [
-                for (final (i, t) in data.indexed)
-                  DataRow(
-                    // Klik baris untuk melihat rincian faktur.
-                    onSelectChanged: (_) => showDialog(
-                      context: context,
-                      builder: (_) => DetailTransaksiDialog(t: t, penjualan: pj),
-                    ),
-                    cells: [
-                      sel('${i + 1}'),
-                      sel(tgl(t.tanggal)),
-                      sel(t.kode),
-                      sel(t.pihak),
-                      if (pj) sel(s.teksSalesPenjualan(t), color: s.salesPenjualan(t) == null ? AppColors.muted : null),
-                      if (diskon > 0)
-                        sel(t.adaDiskon ? '-${rupiah(t.totalDiskon)}' : '-',
-                            color: t.adaDiskon ? AppColors.orange : null),
-                      sel(rupiah(t.total)),
-                      DataCell(StatusBadge(t.status)),
-                    ],
+        // Daftar transaksi selebar halaman supaya semua kolom (sampai Status)
+        // terlihat tanpa digeser; rekap & barang terlaris di bawahnya.
+        SectionCard(
+          title: 'Daftar Transaksi',
+          trailing: const Text('Klik baris untuk detail', style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+          child: SimpleTable(
+            perPage: 20,
+            emptyText: 'Tidak ada transaksi pada periode ini',
+            columns: [
+              kol('No'),
+              kol('Tanggal'),
+              kol('Kode'),
+              kol(labelPihak),
+              if (pj) kol('Sales'),
+              if (diskon > 0) kol('Diskon', angka: true),
+              kol('Total', angka: true),
+              kol('Status'),
+            ],
+            rows: [
+              for (final (i, t) in data.indexed)
+                DataRow(
+                  // Klik baris untuk melihat rincian faktur.
+                  onSelectChanged: (_) => showDialog(
+                    context: context,
+                    builder: (_) => DetailTransaksiDialog(t: t, penjualan: pj),
                   ),
-              ],
-            ),
-          ),
-          right: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SectionCard(
-                title: 'Rekap per $labelPihak',
-                child: SimpleTable(
-                  columns: [kol(labelPihak), kol('Trx', angka: true), kol('Total', angka: true)],
-                  rows: [
-                    for (final e in rekapList)
-                      DataRow(cells: [sel(e.key), sel('${e.value.n}'), sel(rupiah(e.value.total))]),
+                  cells: [
+                    sel('${i + 1}'),
+                    sel(tgl(t.tanggal)),
+                    sel(t.kode),
+                    sel(t.pihak),
+                    if (pj) sel(s.teksSalesPenjualan(t), color: s.salesPenjualan(t) == null ? AppColors.muted : null),
+                    if (diskon > 0)
+                      sel(t.adaDiskon ? '-${rupiah(t.totalDiskon)}' : '-',
+                          color: t.adaDiskon ? AppColors.orange : null),
+                    sel(rupiah(t.total)),
+                    DataCell(StatusBadge(t.status)),
                   ],
                 ),
-              ),
-              if (pj) ...[
-                const SizedBox(height: 16),
-                SectionCard(
-                  title: 'Barang Terlaris',
-                  icon: Icons.leaderboard_rounded,
-                  child: SimpleTable(
-                    columns: [kol('Nama Barang'), kol('Terjual', angka: true), kol('Pendapatan', angka: true)],
-                    rows: [
-                      for (final p in produkTerlaris(data).take(10))
-                        DataRow(cells: [sel(p.nama), sel('${p.qty} ${p.satuan}'), sel(rupiah(p.pendapatan))]),
-                    ],
-                  ),
-                ),
-              ],
             ],
           ),
         ),
+        const SizedBox(height: 16),
+        Builder(builder: (context) {
+          final rekap = SectionCard(
+            title: 'Rekap per $labelPihak',
+            child: SimpleTable(
+              columns: [kol(labelPihak), kol('Trx', angka: true), kol('Total', angka: true)],
+              rows: [
+                for (final e in rekapList)
+                  DataRow(cells: [sel(e.key), sel('${e.value.n}'), sel(rupiah(e.value.total))]),
+              ],
+            ),
+          );
+          if (!pj) return rekap;
+          return TwoColumn(
+            left: rekap,
+            right: SectionCard(
+              title: 'Barang Terlaris',
+              icon: Icons.leaderboard_rounded,
+              child: SimpleTable(
+                columns: [kol('Nama Barang'), kol('Terjual', angka: true), kol('Pendapatan', angka: true)],
+                rows: [
+                  for (final p in produkTerlaris(data).take(10))
+                    DataRow(cells: [sel(p.nama), sel('${p.qty} ${p.satuan}'), sel(rupiah(p.pendapatan))]),
+                ],
+              ),
+            ),
+          );
+        }),
       ],
     );
   }
@@ -510,11 +521,17 @@ class LaporanStokPage extends StatefulWidget {
 
 class _LaporanStokPageState extends State<LaporanStokPage> {
   String kategori = 'Semua Kategori';
+  String cari = '';
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final data = s.barang.where((b) => kategori == 'Semua Kategori' || b.kategori == kategori).toList()
+    final q = cari.trim().toLowerCase();
+    final data = s.barang
+        .where((b) =>
+            (kategori == 'Semua Kategori' || b.kategori == kategori) &&
+            (q.isEmpty || b.kode.toLowerCase().contains(q) || b.nama.toLowerCase().contains(q)))
+        .toList()
       ..sort((a, b) => a.kode.compareTo(b.kode));
     final totalNilai = data.fold<double>(0, (a, b) => a + b.nilaiStok);
     final potensiJual = data.fold<double>(0, (a, b) => a + b.stok * b.hargaJual);
@@ -533,7 +550,8 @@ class _LaporanStokPageState extends State<LaporanStokPage> {
                 judul: 'Laporan Stok',
                 subjudul:
                     'Per ${tglBulan(DateTime.now())}'
-                    '${kategori == 'Semua Kategori' ? '' : ' · Kategori $kategori'}',
+                    '${kategori == 'Semua Kategori' ? '' : ' · Kategori $kategori'}'
+                    '${q.isEmpty ? '' : ' · Pencarian "${cari.trim()}"'}',
                 header: ['Kode', 'Nama Barang', 'Kategori', 'Stok', 'Satuan', 'Harga Beli', 'Nilai Stok', 'Status'],
                 rows: [
                   for (final b in data)
@@ -544,12 +562,15 @@ class _LaporanStokPageState extends State<LaporanStokPage> {
             ),
           ],
         ),
-        FilterDropdown(
-          width: 240,
-          value: kategori,
-          items: const ['Semua Kategori', ...AppState.kategoriList],
-          onChanged: (v) => setState(() => kategori = v),
-        ),
+        Wrap(spacing: 12, runSpacing: 12, children: [
+          FilterDropdown(
+            width: 240,
+            value: kategori,
+            items: const ['Semua Kategori', ...AppState.kategoriList],
+            onChanged: (v) => setState(() => kategori = v),
+          ),
+          SearchBox(hint: 'Cari kode / nama barang', onChanged: (v) => setState(() => cari = v)),
+        ]),
         const SizedBox(height: 16),
         ResponsiveGrid(
           children: [
@@ -633,4 +654,19 @@ class _LaporanStokPageState extends State<LaporanStokPage> {
       sel(''),
     ],
   );
+}
+
+/// Pencarian di laporan: kode faktur, pelanggan/supplier, daerah, sales
+/// (penjualan), serta kode / nama barang di dalam transaksi. [cari] kosong =
+/// semua cocok.
+bool cocokTransaksi(AppState s, Transaksi t, String cari, {required bool penjualan}) {
+  final q = cari.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  bool ada(String v) => v.toLowerCase().contains(q);
+  return ada(t.kode) ||
+      ada(t.pihak) ||
+      ada(s.daerahTransaksi(t, penjualan: penjualan)) ||
+      (penjualan && ada(s.teksSalesPenjualan(t))) ||
+      (t.kodePesanan != null && ada(t.kodePesanan!)) ||
+      t.items.any((i) => ada(i.kodeBarang) || ada(i.namaBarang));
 }

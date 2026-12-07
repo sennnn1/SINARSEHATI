@@ -38,6 +38,27 @@ class PenggunaRepoTiruan implements PenggunaRepo {
       ..aktif = aktif
       ..aksesMenu = aksesMenu;
   }
+
+  @override
+  Future<void> buat(
+      {required String email,
+      required String password,
+      required String nama,
+      required String role,
+      List<String>? aksesMenu}) async {
+    if (tolak != null) throw PostgrestException(message: tolak!);
+    data.add(Pengguna(
+        id: '${data.length + 1}', username: email.split('@').first, email: email, nama: nama, role: role,
+        aksesMenu: aksesMenu, dibuatPada: DateTime(2026, 12, 7)));
+  }
+
+  final passwordBaru = <String, String>{};
+
+  @override
+  Future<void> gantiPassword(String id, String password) async {
+    if (tolak != null) throw PostgrestException(message: tolak!);
+    passwordBaru[id] = password;
+  }
 }
 
 /// Menjalankan aplikasi (mode demo) dan login sebagai [email].
@@ -116,51 +137,19 @@ void main() {
     }
   });
 
-  testWidgets('Lupa password: kirim kode lalu ganti password', (tester) async {
-    final (_, auth) = await bukaApp(tester, email: null);
-    await tester.tap(find.text('Lupa password?'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField).first, 'sales@sinarsehati.id');
-    await tester.tap(find.text('Kirim Kode'));
-    await tester.pumpAndSettle();
-    final kode = auth.kodeTerakhir!;
-    expect(find.textContaining(kode), findsOneWidget);
-
-    final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), '000000' == kode ? '111111' : '000000');
-    await tester.enterText(fields.at(1), 'rahasia99');
-    await tester.enterText(fields.at(2), 'rahasia99');
-    await tester.tap(find.text('Simpan Password Baru'));
-    await tester.pumpAndSettle();
-    expect(find.text('Kode salah.'), findsOneWidget);
-
-    await tester.enterText(fields.at(0), kode);
-    await tester.tap(find.text('Simpan Password Baru'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Password berhasil diubah'), findsOneWidget);
-
-    await expectLater(auth.login('sales@sinarsehati.id', DemoAuthService.passwordDemo), throwsA(anything));
-    await auth.login('sales@sinarsehati.id', 'rahasia99');
-    await tester.pumpAndSettle();
-    expect(find.text('Total Penjualan'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+  testWidgets('Halaman login tanpa Lupa password', (tester) async {
+    await bukaApp(tester, email: null);
+    expect(find.text('Lupa password?'), findsNothing);
+    expect(find.textContaining('lupa password? Hubungi Owner'), findsOneWidget);
   });
 
-  testWidgets('Daftar akun baru lalu login sebagai Sales', (tester) async {
+  testWidgets('Halaman login tidak punya pendaftaran; akun dibuat Owner', (tester) async {
     final (state, auth) = await bukaApp(tester, email: null);
-    await tester.tap(find.text('Daftar sekarang'));
-    await tester.pumpAndSettle();
-    final f = find.byType(TextFormField);
-    await tester.enterText(f.at(0), 'Siti Aminah');
-    await tester.enterText(f.at(1), 'siti@contoh.id');
-    await tester.enterText(f.at(2), 'siti1234');
-    await tester.enterText(f.at(3), 'siti1234');
-    await tester.tap(find.text('Daftar Sekarang'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Pendaftaran berhasil'), findsOneWidget);
-    expect(state.penggunaDenganEmail('siti@contoh.id')?.role, 'Sales');
+    expect(find.text('Daftar sekarang'), findsNothing);
+    expect(find.textContaining('Hubungi Owner'), findsOneWidget);
+    state.simpanPengguna(Pengguna(username: 'siti', nama: 'Siti Aminah', role: 'Sales', email: 'siti@contoh.id'));
 
-    await auth.login('siti@contoh.id', 'siti1234');
+    await auth.login('siti@contoh.id', DemoAuthService.passwordDemo);
     await tester.pumpAndSettle();
     // Sales tidak melihat menu khusus Owner/Admin
     Finder diSidebar(String t) => find.descendant(of: find.byType(Sidebar), matching: find.text(t));
@@ -190,6 +179,70 @@ void main() {
     final s = AppState();
     final auth = DemoAuthService(s, jeda: Duration.zero);
     expect(() => auth.login('dewi@sinarsehati.id', DemoAuthService.passwordDemo), throwsA(anything));
+  });
+
+  testWidgets('Pembelian banyak supplier: supplier per barang, disimpan per supplier', (tester) async {
+    final (state, _) = await bukaApp(tester);
+    state.supplier
+      ..add(Kontak(kode: 'SUP98', nama: 'PT UJI SATU', daerah: 'Medan'))
+      ..add(Kontak(kode: 'SUP99', nama: 'PT UJI DUA', daerah: 'Binjai'));
+    final b1 = state.barang[0]..kodeSupplier = 'SUP98';
+    final b2 = state.barang[1]..kodeSupplier = 'SUP99';
+    final nav = tester.widget<ShellNav>(find.byType(ShellNav));
+    nav.buka('Pembelian');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transaksi Baru'));
+    await tester.pumpAndSettle();
+
+    Future<void> pilih(String label, Barang b) async {
+      await tester.enterText(find.widgetWithText(TextField, label), b.kode);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('${b.kode} — ${b.nama}').last);
+      await tester.pumpAndSettle();
+    }
+
+    await pilih('Barang 1', b1);
+    await pilih('Barang 2', b2);
+    final sup = find.widgetWithText(TextField, 'Supplier');
+    expect(tester.widget<TextField>(sup.at(0)).controller!.text, 'PT UJI SATU');
+    expect(tester.widget<TextField>(sup.at(1)).controller!.text, 'PT UJI DUA');
+    expect(find.textContaining('Disimpan jadi 2 pembelian'), findsOneWidget);
+
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(state.pembelian, hasLength(2));
+    final perSupplier = {for (final t in state.pembelian) t.pihak: t};
+    expect(perSupplier['PT UJI SATU']!.items.single.kodeBarang, b1.kode);
+    expect(perSupplier['PT UJI DUA']!.items.single.kodeBarang, b2.kode);
+    expect(perSupplier['PT UJI DUA']!.daerah, 'Binjai');
+  });
+
+  testWidgets('Laporan Penjualan: cari pelanggan / barang menyaring daftar', (tester) async {
+    final (state, _) = await bukaApp(tester);
+    final b1 = state.barang.firstWhere((e) => e.stok > 5);
+    final b2 = state.barang.lastWhere((e) => e.stok > 5 && e.kode != b1.kode);
+    Transaksi jual(String pihak, Barang b) => Transaksi(
+          kode: state.kodePenjualanBaru,
+          tanggal: DateTime.now(),
+          pihak: pihak,
+          items: [ItemTransaksi(kodeBarang: b.kode, namaBarang: b.nama, satuan: b.satuan, qty: 1, harga: b.hargaJual)],
+          status: 'Lunas',
+        );
+    expect(await state.tambahPenjualan(jual('TOKO MAJU', b1)), isNull);
+    expect(await state.tambahPenjualan(jual('UMUM', b2)), isNull);
+    final nav = tester.widget<ShellNav>(find.byType(ShellNav));
+    nav.buka('Laporan Penjualan');
+    await tester.pumpAndSettle();
+    expect(find.text('PJ00001'), findsOneWidget);
+    expect(find.text('PJ00002'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Cari kode / pelanggan / sales / barang'), b2.nama);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(find.text('PJ00001'), findsNothing);
+    expect(find.text('PJ00002'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Form penjualan: pelanggan bisa diketik, baris barang bertambah otomatis', (tester) async {
@@ -277,7 +330,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    expect(find.text('Tambah Pengguna'), findsNothing);
+    expect(find.text('Tambah Pengguna'), findsOneWidget);
     expect(find.textContaining('1 akun belum aktif'), findsOneWidget);
     expect(find.text('fendy@x.id'), findsOneWidget);
 
@@ -313,7 +366,37 @@ void main() {
     await tester.tap(find.text('Simpan'));
     await tester.pumpAndSettle();
     expect(find.text('Minimal harus ada satu Owner yang aktif.'), findsOneWidget);
-    expect(repo.data[1].aktif, isTrue);
+    expect(repo.data[1].aktif, isTrue);    await tester.tap(find.text('Batal'));
+    await tester.pumpAndSettle();
+    repo.tolak = null;
+
+    // Owner membuat akun Admin baru dengan ID (menjadi email @sinarsehati.id).
+    await ketuk(find.text('Tambah Pengguna'));
+    final f = find.descendant(of: find.byType(Dialog), matching: find.byType(TextFormField));
+    await tester.enterText(f.at(0), 'Budi Admin');
+    await tester.enterText(f.at(1), 'ADM01');
+    await tester.enterText(f.at(2), 'rahasia1');
+    await tester.enterText(f.at(3), 'rahasia1');
+    await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.byType(DropdownButtonFormField<String>)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Admin').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final baru = repo.data.last;
+    expect(baru.email, 'adm01@sinarsehati.id');
+    expect(baru.role, 'Admin');
+    expect(state.penggunaDenganEmail('adm01@sinarsehati.id')?.nama, 'Budi Admin');
+
+    // Owner mengganti password Budi (Admin terbaru, baris kedua) dari dialog Ubah.
+    await ketuk(find.byTooltip('Ubah').at(1));
+    await tester.enterText(find.widgetWithText(TextFormField, 'Password baru'), 'baru123');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Ulangi password baru'), 'baru123');
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(repo.passwordBaru, {baru.id: 'baru123'});
   });
 
   testWidgets('Tambah penjualan mengurangi stok', (tester) async {

@@ -308,24 +308,3 @@ class PesanBox extends StatelessWidget {
     );
   }
 }
-
-class Pemisah extends StatelessWidget {
-  const Pemisah({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(vertical: 24),
-      child: Row(
-        children: [
-          Expanded(child: Divider()),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12),
-            child: Text('atau', style: TextStyle(color: AppColors.muted, fontSize: 13)),
-          ),
-          Expanded(child: Divider()),
-        ],
-      ),
-    );
-  }
-}
